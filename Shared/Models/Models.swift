@@ -794,9 +794,22 @@ final class AppState: ObservableObject {
     static let proSimEnergyCost = 16.5
     var simCaseCost: Double { isPro ? Self.proSimEnergyCost : 0 }
 
-    // (The old Pro "30 simulator cases a week" cap was replaced by AI credits —
-    // see SupabaseService.credits / supabase/credits.sql. `simCasesThisWeek` is
-    // kept only so older synced profiles still decode.)
+    /// Pro's weekly simulator ceiling — at most 30 simulator cases per week.
+    /// Applies only while Credits are switched OFF server-side
+    /// (`SupabaseService.creditsActive == false`); once Credits are on, they
+    /// replace this limit.
+    static let maxSimulatorPerWeek = 30
+    /// Simulator cases a Pro player still has this week (0 for a maxed-out week).
+    var simulatorWeeklyRemaining: Int { Swift.max(0, Self.maxSimulatorPerWeek - simCasesThisWeek) }
+    /// Whether a Pro player may start another simulator case this week.
+    var canStartSimulatorThisWeek: Bool { simCasesThisWeek < Self.maxSimulatorPerWeek }
+
+    /// Record that a Pro player started a simulator case (counts toward the
+    /// weekly cap). Rolls the week first so a new week resets the count.
+    func recordSimulatorStart() {
+        refreshForNewDay()
+        simCasesThisWeek += 1
+    }
 
     /// A simulator case left mid-way, enough to resume it or decide its fate.
     struct InProgressSim: Codable, Equatable {

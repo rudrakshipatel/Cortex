@@ -21,6 +21,15 @@ struct CreditsTile: View {
     @State private var show = false
 
     var body: some View {
+        // Hidden until Credits are switched on server-side (the tile would show a
+        // balance that never moves while the weekly limit is in charge).
+        Group {
+            if sb.creditsActive { tile } else { Color.clear.frame(width: 1, height: 1) }
+        }
+        .task(id: sb.userId) { await sb.refreshCredits() }
+    }
+
+    private var tile: some View {
         Button { show = true } label: {
             HStack(spacing: 6) {
                 Image(systemName: "sparkles").font(.system(size: 12, weight: .bold))
@@ -36,7 +45,6 @@ struct CreditsTile: View {
         }
         .accessibilityLabel("Credits: \(sb.credits.map { creditString($0.total) } ?? "unknown")")
         .sheet(isPresented: $show) { CreditsSheet() }
-        .task(id: sb.userId) { await sb.refreshCredits() }
         .animation(.snappy, value: sb.credits?.total)
     }
 }

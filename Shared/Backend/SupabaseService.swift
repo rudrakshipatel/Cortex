@@ -58,6 +58,9 @@ final class SupabaseService: ObservableObject {
         var paid: Double
         var periodEnd: Date?
         var isPro: Bool
+        /// Whether credits are switched on server-side. While off, nothing is
+        /// charged and Pro falls back to the 30-simulator-cases-a-week limit.
+        var enabled: Bool
         var total: Double { free + paid }
     }
     @Published private(set) var credits: CreditBalance?
@@ -854,7 +857,8 @@ final class SupabaseService: ObservableObject {
             end = f.date(from: s) ?? ISO8601DateFormatter().date(from: s)
         }
         credits = CreditBalance(free: num("free"), paid: num("paid"), periodEnd: end,
-                                isPro: o["is_pro"] as? Bool ?? false)
+                                isPro: o["is_pro"] as? Bool ?? false,
+                                enabled: o["enabled"] as? Bool ?? false)
     }
 
     /// Apply a new total reported by a metered call, spending free credits first
@@ -878,7 +882,14 @@ final class SupabaseService: ObservableObject {
 
     /// Whether the player can start something that costs AI credits right now.
     /// Unknown balance (not loaded yet / offline) is allowed — the server gates.
-    var hasCredits: Bool { credits.map { $0.total > 0 } ?? true }
+    var hasCredits: Bool {
+        guard let c = credits, c.enabled else { return true }   // off → never blocks
+        return c.total > 0
+    }
+
+    /// Credits are confirmed ON. False when switched off OR not loaded yet (then
+    /// the app keeps the old weekly simulator limit — the safe default).
+    var creditsActive: Bool { credits?.enabled == true }
 
     private static func isInsufficientCredits(_ code: Int, _ msg: String) -> Bool {
         code == 402 || msg.contains("insufficient_credits")

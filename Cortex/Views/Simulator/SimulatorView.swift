@@ -500,11 +500,13 @@ private struct SimCaseDetail: View {
     @EnvironmentObject var app: AppState
     @Environment(\.dismiss) private var dismiss
     @State private var showPro = false
+    @State private var showWeekLimit = false
     @EnvironmentObject var sb: SupabaseService
 
     /// Begin the encounter, enforcing the Free/Pro rules:
     /// • Free players may only play the one free case (no credits needed).
-    /// • Pro players need AI credits (the server re-checks in sim_start_encounter).
+    /// • Pro players need Credits once Credits are switched on (the server
+    ///   re-checks in sim_start_encounter); until then, the 30-a-week limit.
     private func startCase() {
         if !app.isPro {
             // The one free case is playable only until it's been completed once;
@@ -513,7 +515,12 @@ private struct SimCaseDetail: View {
             beginAndTrack()
             return
         }
-        guard sb.hasCredits else { sb.outOfCredits = true; return }
+        if sb.creditsActive {
+            guard sb.hasCredits else { sb.outOfCredits = true; return }
+        } else {
+            guard app.canStartSimulatorThisWeek else { showWeekLimit = true; return }
+            app.recordSimulatorStart()
+        }
         beginAndTrack()
     }
 
@@ -565,7 +572,10 @@ private struct SimCaseDetail: View {
                     Text("You need to take history, examine the patient, do appropriate investigations, diagnose and treat the patient.")
                         .font(CX.body(14)).foregroundStyle(CX.navySoft)
 
-                    if app.isPro || (!caseItem.isFree && (sb.credits?.paid ?? 0) > 0) {
+                    if app.isPro && !sb.creditsActive {
+                        Text("\(app.simulatorWeeklyRemaining) of \(AppState.maxSimulatorPerWeek) left this week")
+                            .font(CX.label(12)).foregroundStyle(CX.navySoft)
+                    } else if sb.creditsActive && (app.isPro || (!caseItem.isFree && (sb.credits?.paid ?? 0) > 0)) {
                         Label("Uses Credits as you play · \(sb.credits.map { creditString($0.total) } ?? "—") left",
                               systemImage: "sparkles")
                             .font(CX.label(12)).foregroundStyle(CX.navySoft)
@@ -590,6 +600,9 @@ private struct SimCaseDetail: View {
         .hidesCortexTabBar()
         .sheet(isPresented: $showPro) { GoProSheet() }
         .outOfCreditsSheet()
+        .alert("Weekly limit reached", isPresented: $showWeekLimit) { Button("OK") {} } message: {
+            Text("You've reached this week's limit of \(AppState.maxSimulatorPerWeek) simulator cases. It resets at the start of next week.")
+        }
     }
 
     private func row(_ k: String, _ v: String) -> some View {

@@ -174,7 +174,10 @@ declare a public.credit_accounts;
 begin
   if auth.uid() is null then raise exception 'not_signed_in'; end if;
   a := public._credits_refresh(auth.uid());
-  return public._credits_json(a, public.is_pro(auth.uid()));
+  -- `enabled` tells the app whether credits are live (switch in app_flags); while
+  -- off, the app falls back to the old 30-simulator-cases-a-week Pro limit.
+  return public._credits_json(a, public.is_pro(auth.uid()))
+         || jsonb_build_object('enabled', public.credits_enabled());
 end $$;
 revoke all on function public.get_my_credits() from public, anon;
 grant execute on function public.get_my_credits() to authenticated;
