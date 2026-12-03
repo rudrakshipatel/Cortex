@@ -23,6 +23,25 @@
 -- =============================================================================
 
 -- ---------------------------------------------------------------------------
+-- 0. Master switch. While OFF nothing is gated or charged (behaves exactly as
+--    before credits). Turn ON the day the app update with the Credits UI ships:
+--      update public.app_flags set enabled = true where key = 'credits_enabled';
+-- ---------------------------------------------------------------------------
+create table if not exists public.app_flags (
+  key        text primary key,
+  enabled    boolean not null default false,
+  updated_at timestamptz not null default now()
+);
+alter table public.app_flags enable row level security;   -- service role only
+insert into public.app_flags(key, enabled) values ('credits_enabled', false)
+on conflict (key) do nothing;
+
+create or replace function public.credits_enabled()
+returns boolean language sql stable security definer set search_path = public as $$
+  select coalesce((select enabled from public.app_flags where key = 'credits_enabled'), false);
+$$;
+
+-- ---------------------------------------------------------------------------
 -- 1. Price list — EDIT THESE to match your provider plans (USD).
 -- ---------------------------------------------------------------------------
 create table if not exists public.ai_price_list (
@@ -171,6 +190,11 @@ returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare a public.credit_accounts; v_pro boolean := public.is_pro(p_user); v_free_case boolean := false;
 begin
+  -- Credits switched off → everything allowed and free (pre-credits behaviour).
+  if not public.credits_enabled() then
+    return jsonb_build_object('allowed', true, 'charge', false, 'is_pro', v_pro, 'balance', null,
+                              'disabled', true);
+  end if;
   if p_case is not null then
     select coalesce(is_free, false) into v_free_case from public.simulator_cases where id = p_case;
   end if;
@@ -195,6 +219,8 @@ declare a public.credit_accounts; v_cost numeric; v_free numeric; v_paid numeric
 begin
   a := public._credits_refresh(p_user);
   v_cost := greatest(coalesce(p_usd, 0), 0) / 0.10;          -- 1 credit = $0.10
+  -- Credits switched off → never deduct.
+  if not public.credits_enabled() then v_cost := 0; end if;
   if v_cost = 0 then return public._credits_json(a, public.is_pro(p_user)); end if;
   v_free := least(a.free_credits, v_cost);
   v_paid := least(a.paid_credits, v_cost - v_free);
