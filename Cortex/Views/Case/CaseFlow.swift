@@ -2,7 +2,7 @@ import SwiftUI
 
 struct CaseFlow: View {
     let clinicalCase: ClinicalCase
-    /// Whether finishing this case spends Life (false for Daily & Emergency).
+    /// Whether finishing this case spends Life (false for Daily).
     var consumesLife: Bool = true
     /// Called when the case is finished, with whether the diagnosis was correct.
     var onFinish: ((Bool) -> Void)? = nil
@@ -23,7 +23,15 @@ struct CaseFlow: View {
     @State private var awarded = false    // ensures rewards are applied exactly once
     @State private var showProUpsell = false   // Go Pro screen shown after each case (free users)
 
-    enum Step: Int, CaseIterable { case info, tests, results, diagnosis, treatment, outcome }
+    enum Step: Int, CaseIterable {
+        case info, tests, results, diagnosis, treatment, outcome
+        var name: String {
+            switch self {
+            case .info: "Info"; case .tests: "Tests"; case .results: "Results"
+            case .diagnosis: "Diagnosis"; case .treatment: "Treatment"; case .outcome: "Outcome"
+            }
+        }
+    }
 
     init(clinicalCase: ClinicalCase, initialStep: Step = .info,
          consumesLife: Bool = true, onFinish: ((Bool) -> Void)? = nil,
@@ -68,7 +76,7 @@ struct CaseFlow: View {
             ReviewSheet(title: "Test Results") { ResultsReview(ordered: session.tray) }
         }
         .fullScreenCover(isPresented: $showStreak) {
-            CaseRewardCover(coins: session.earnedCoins) { finishReward() }
+            CaseRewardCover { finishReward() }
         }
         // After every case, free users see the Go Pro screen; dismissing it
         // (subscribe or "No thanks") returns them to where they came from.
@@ -76,10 +84,18 @@ struct CaseFlow: View {
             GoProSheet()
         }
         .onChange(of: step) { _, _ in speech.stop() }   // stop narration when the step changes
+        // Analytics: one screen per case step, plus the step the case opens on.
+        .onAppear { Analytics.screen("Case · \(step.name)", caseProps) }
+        .onChange(of: step) { _, s in Analytics.screen("Case · \(s.name)", caseProps) }
         // Apply rewards exactly once, the moment the result is known (local cases
         // reveal immediately; server cases after grading / sign-in).
         .onChange(of: session.revealed) { _, rev in if rev { award() } }
         .onDisappear { speech.stop() }
+    }
+
+    /// Shared analytics properties identifying this case.
+    private var caseProps: [String: Any] {
+        ["case_id": clinicalCase.id.uuidString, "case_title": clinicalCase.title ?? ""]
     }
 
     /// Floating "review" buttons — re-open the history (and results) any time
@@ -98,9 +114,9 @@ struct CaseFlow: View {
     private func reviewButton(_ icon: String, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: icon).font(.system(size: 18, weight: .bold))
-                .foregroundStyle(CX.orange).frame(width: 48, height: 48)
-                .background(CX.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(CX.orange, lineWidth: 2))
+                .foregroundStyle(CX.ink).frame(width: 48, height: 48)
+                .background(CX.card, in: Circle())
+                .overlay(Circle().stroke(CX.ink, lineWidth: 1.5))
                 .shadow(color: CX.navy.opacity(0.12), radius: 6, y: 3)
         }.buttonStyle(PressStyle())
     }
@@ -112,22 +128,24 @@ struct CaseFlow: View {
                 Color.clear.frame(width: 40, height: 40)
             } else {
                 Button { dismiss() } label: {
-                    Image(systemName: "xmark").font(.system(size: 16, weight: .bold))
+                    Image(systemName: "xmark").font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(CX.navy).frame(width: 40, height: 40)
-                        .background(CX.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .background(CX.card, in: Circle())
+                        .overlay(Circle().stroke(CX.ink, lineWidth: 1.5))
                 }
             }
             Spacer()
             Text(clinicalCase.specialty.uppercased())
-                .font(CX.label(13)).foregroundStyle(.white)
+                .font(.system(size: 11, weight: .bold)).kerning(1.4).foregroundStyle(CX.cream)
                 .padding(.horizontal, 14).padding(.vertical, 8)
-                .background(CX.tealButton, in: Capsule())
+                .background(CX.ink, in: Capsule())
             Spacer()
             Button { speech.toggle(spokenText) } label: {
                 Image(systemName: speech.speaking ? "speaker.wave.3.fill" : "speaker.wave.2.fill")
                     .font(.system(size: 16))
-                    .foregroundStyle(.white).frame(width: 40, height: 40)
-                    .background(CX.orangeButton, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .foregroundStyle(CX.ink).frame(width: 40, height: 40)
+                    .background(CX.mustard, in: Circle())
+                    .symbolEffect(.variableColor.iterative, isActive: speech.speaking)
             }
             .buttonStyle(PressStyle())
         }
@@ -200,10 +218,14 @@ struct CaseFlow: View {
         // just surface the result so the trimmed outcome can render.
         if onboarding { onFinish?(session.solved); return }
         app.award(coins: session.earnedCoins)   // spendable currency (scales with case)
-        app.award(xp: session.earnedXP)          // lifetime/weekly score, out of 100 max
-        if consumesLife { app.spendEnergy(app.randomCaseCost) }   // 16.5 for free, 8.5 for Pro
-        // A case counts as "solved" only if the attempt scored ≥ 25 XP;
-        // below that it stays unsolved and can be replayed.
+        // Only a passing attempt (≥ the pass mark) adds lifetime XP and counts as
+        // a case; below it the case stays unsolved and nothing is added.
+        if session.solved { app.award(xp: session.earnedXP) }   // out of 100 max
+        // Record the completion (score + time) for the random-pool review
+        // rotation — only random practice cases; daily cases self-track.
+        if consumesLife { app.recordCompletion(clinicalCase.id, xp: session.earnedXP) }
+        // A case counts as "solved" only if the attempt scored ≥ 40; below
+        // that it stays unsolved and is re-served for review after 14 days.
         if session.solved {
             app.recordCaseSolved(clinicalCase.id, earned: session.earnedXP, outOf: CaseSession.maxXP)
             app.markCaseSolved(clinicalCase.id, specialty: clinicalCase.specialty)   // also counts toward specialty mastery
@@ -211,8 +233,16 @@ struct CaseFlow: View {
         } else {
             UINotificationFeedbackGenerator().notificationOccurred(.warning)
         }
-        app.recordCaseFinished()         // counts toward league qualification
+        if session.solved { app.recordCaseFinished() }   // the Me tab's case count
         app.registerDailyActivity()      // advance / reset the day streak
+        app.noteCaseCompleted()          // one-time Pro paywall after the first case
+        Analytics.capture("case_completed", [
+            "specialty": clinicalCase.specialty,
+            "xp": session.earnedXP,
+            "solved": session.solved,
+            "needs_review": session.earnedXP < AppState.reviewThresholdXP,
+            "is_pro": app.isPro,
+        ])
         onFinish?(session.solved)
     }
 
@@ -286,12 +316,10 @@ private struct InfoStep: View {
     private func pageArrow(_ icon: String, filled: Bool, enabled: Bool, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: icon).font(.system(size: 20, weight: .bold))
-                .foregroundStyle(filled ? .white : (enabled ? CX.orange : CX.hairline))
+                .foregroundStyle(filled ? CX.cream : (enabled ? CX.ink : CX.hairline))
                 .frame(width: 54, height: 54)
-                .background(filled ? AnyShapeStyle(CX.orange) : AnyShapeStyle(Color.clear),
-                            in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .stroke(enabled ? CX.orange : CX.hairline, lineWidth: 2))
+                .background(filled ? AnyShapeStyle(CX.ink) : AnyShapeStyle(Color.clear), in: Circle())
+                .overlay(Circle().stroke(enabled ? CX.ink : CX.hairline, lineWidth: 1.5))
         }
         .buttonStyle(PressStyle())
         .disabled(!enabled)
@@ -299,19 +327,24 @@ private struct InfoStep: View {
 
     private func infoCard(_ c: InfoCard, showPatient: Bool) -> some View {
         VStack(spacing: 14) {
-            CXCard {
+            // Basic Info & Chief Complaint sits on a warm cream card; History,
+            // Examination and the other info pages keep the plain paper card.
+            CXCard(fill: showPatient ? CX.creamCard : CX.card) {
                 VStack(spacing: 16) {
-                    Text(c.title).font(CX.heading(22)).foregroundStyle(CX.navy)
+                    Text(c.title).font(CX.title(24)).foregroundStyle(CX.navy)
                         .multilineTextAlignment(.center)
                     if showPatient {
-                        // The case's own illustration — picked to match the
-                        // patient's age and gender (or authored via `imageName`).
-                        // Fit (not fill) so the whole illustration shows; the box
-                        // grows to the art's natural height instead of cropping it.
-                        Image(session.clinicalCase.heroImageName)
-                            .resizable().scaledToFit()
-                            .frame(maxWidth: .infinity)
-                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        // The case's animated patient character (same cast as
+                        // the Simulator), on a breathing print disc.
+                        ZStack {
+                            SimBubble(size: 200)
+                            SimAvatarWebView(htmlName: session.clinicalCase.avatarName, speaking: false)
+                                .aspectRatio(1349.0 / 1166.0, contentMode: .fit)
+                                .padding(.vertical, 8)
+                                .allowsHitTesting(false)
+                        }
+                        .frame(height: 216).frame(maxWidth: .infinity)
+                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                         RoundedRectangle(cornerRadius: 16, style: .continuous)
                             .fill(CX.tealSoft).frame(height: 140)
                             .overlay(
@@ -463,7 +496,7 @@ private struct TestsStep: View {
             Text("ADD TO TRAY HERE").font(CX.label(13)).foregroundStyle(CX.orange)
             if session.tray.isEmpty {
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(.white)
+                    .fill(CX.paper)
                     .frame(height: 92)
                     .overlay(Image(systemName: "plus").font(.system(size: 26, weight: .bold)).foregroundStyle(CX.orange.opacity(0.6)))
                     .padding(.horizontal, 4)
@@ -476,7 +509,7 @@ private struct TestsStep: View {
                                     .multilineTextAlignment(.center).lineLimit(2)
                             }
                             .frame(width: 150, height: 84)
-                            .background(.white, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .background(CX.paper, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                             .overlay(alignment: .topTrailing) {
                                 Image(systemName: "xmark.circle.fill").font(.system(size: 20))
                                     .foregroundStyle(CX.navySoft).padding(6)
@@ -570,7 +603,7 @@ private struct ResultsStep: View {
     var body: some View {
         VStack(spacing: 14) {
             HStack {
-                Text("Test Results").font(CX.heading(22)).foregroundStyle(CX.navy)
+                Text("Test Results").font(CX.title(26)).foregroundStyle(CX.navy)
                 Spacer()
                 if !ordered.isEmpty {
                     Text("\(page + 1)/\(ordered.count)").font(CX.heading(18)).foregroundStyle(CX.navySoft)
@@ -610,10 +643,10 @@ private struct ResultsStep: View {
             }
             VStack(spacing: 8) {
                 Button { onBack() } label: {
-                    Text("Perform More Tests").font(CX.heading(16)).foregroundStyle(CX.orange)
-                        .frame(maxWidth: .infinity).padding(.vertical, 14)
-                        .background(CX.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(CX.orange, lineWidth: 2))
+                    Text("Perform More Tests").font(CX.heading(16)).foregroundStyle(CX.ink)
+                        .frame(maxWidth: .infinity).padding(.vertical, 15)
+                        .background(CX.card, in: Capsule())
+                        .overlay(Capsule().stroke(CX.ink, lineWidth: 1.5))
                 }.buttonStyle(PressStyle())
                 CXButton(title: "Select Diagnosis") { onNext() }
             }.padding(.horizontal, 18)
@@ -742,7 +775,7 @@ private struct TreatmentStep: View {
                                     Spacer()
                                     Image(systemName: "xmark.circle.fill").foregroundStyle(CX.navySoft)
                                         .onTapGesture { session.treatmentTray.removeAll { $0 == t } }
-                                }.padding(12).background(.white, in: RoundedRectangle(cornerRadius: 12))
+                                }.padding(12).background(CX.paper, in: RoundedRectangle(cornerRadius: 12))
                             }
                         }
                     }
@@ -894,7 +927,7 @@ private struct OutcomeStep: View {
 
     private var challengeText: String {
         let c = session.clinicalCase
-        return "I just \(correct ? "solved" : "tackled") a clinical case on Cortex — “\(c.displayTitle)” (\(c.specialty)). Same patient, same clues, same pressure. Think you can beat my score? 🦊🩺"
+        return "I just \(correct ? "solved" : "tackled") a clinical case on Curion — “\(c.displayTitle)” (\(c.specialty)). Same patient, same clues, same pressure. Think you can beat my score? 🦊🩺"
     }
 
     /// Where "Challenge Friends" points. A server case gets a link straight to
@@ -1023,25 +1056,22 @@ private struct OutcomeStep: View {
     private var content: some View {
         ScrollView(showsIndicators: false) {
             VStack(spacing: 18) {
-                // XP earned hero — out of 100 (full marks only for a perfect solve)
-                Text("XP earned").font(CX.heading(20)).foregroundStyle(CX.navySoft).padding(.top, 8)
+                // Score hero — out of 100 (full marks only for a perfect solve)
+                Text("Your score").font(CX.heading(20)).foregroundStyle(CX.navySoft).padding(.top, 8)
                 VStack(spacing: 4) {
                     HStack(alignment: .firstTextBaseline, spacing: 2) {
-                        Text("\(session.earnedXP)").font(.system(size: 64, weight: .heavy, design: .rounded))
+                        Text("\(session.earnedXP)").font(.system(size: 64, weight: .heavy))
                             .foregroundStyle(CX.navy)
-                        Text("/ \(CaseSession.maxXP)").font(.system(size: 26, weight: .heavy, design: .rounded))
+                        Text("/ \(CaseSession.maxXP)").font(.system(size: 26, weight: .heavy))
                             .foregroundStyle(CX.navySoft)
                     }
                     Image(systemName: "bolt.fill").font(.system(size: 40)).foregroundStyle(CX.teal)
+                    if !session.solved {
+                        Text("Below the pass mark of \(AppState.passingScore) — not added to your lifetime score")
+                            .font(CX.label(12)).foregroundStyle(CX.tomato)
+                            .multilineTextAlignment(.center).padding(.horizontal, 24)
+                    }
                 }.bounceIn()
-                HStack(spacing: 6) {
-                    Image(systemName: "dollarsign.circle.fill").foregroundStyle(CX.gold)
-                    Text("+\(session.earnedCoins) coins").font(CX.label(14)).foregroundStyle(CX.navy)
-                }
-                .padding(.horizontal, 14).padding(.vertical, 8)
-                .background(.white, in: Capsule())
-                .overlay(Capsule().stroke(CX.hairline, lineWidth: 1.5))
-
                 badge
 
                 VixClip(anim: VixAnim.forXP(session.earnedXP), size: 168,
@@ -1096,10 +1126,10 @@ private struct OutcomeStep: View {
                 // Share + continue. The link opens this exact case for anyone who
                 // already has Cortex, and the App Store for anyone who doesn't.
                 ShareLink(item: challengeLink, message: Text(challengeText)) {
-                    Text("Challenge Friends").font(CX.heading(16)).foregroundStyle(CX.orange)
-                        .frame(maxWidth: .infinity).padding(.vertical, 14)
-                        .background(CX.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(CX.orange, lineWidth: 2))
+                    Text("Challenge Friends").font(CX.heading(16)).foregroundStyle(CX.ink)
+                        .frame(maxWidth: .infinity).padding(.vertical, 15)
+                        .background(CX.card, in: Capsule())
+                        .overlay(Capsule().stroke(CX.ink, lineWidth: 1.5))
                 }
                 CXButton(title: "Continue") { onDone() }
             }
@@ -1108,7 +1138,9 @@ private struct OutcomeStep: View {
         .overlay(alignment: .top) {
             if correct { ConfettiBurst().padding(.top, 50) }
         }
-        .sheet(isPresented: $showAI) { CaseDoubtChat(clinicalCase: session.clinicalCase) }
+        .sheet(isPresented: $showAI) {
+            CaseDoubtChat(clinicalCase: session.clinicalCase).trackScreen("Case Doubt Chat").outOfCreditsSheet()
+        }
         .sheet(isPresented: $showPro) { GoProSheet() }
     }
 
@@ -1567,10 +1599,8 @@ private struct CaseReviewCard: View {
 
 // MARK: - Post-case celebration (league rank → streak flame → coins earned)
 private struct CaseRewardCover: View {
-    let coins: Int
     var onDone: () -> Void
     @EnvironmentObject var app: AppState
-    @State private var page = 0
 
     /// The player's current weekly league room (real players), loaded on appear.
     @State private var board: [LeagueEntry] = []
@@ -1596,14 +1626,7 @@ private struct CaseRewardCover: View {
 
     var body: some View {
         AppBackground {
-            Group {
-                switch page {
-                case 0:  rankPage
-                case 1:  streakPage
-                default: coinsPage
-                }
-            }
-            .transition(.opacity)
+            rankPage
         }
         .task { await loadLeague() }
     }
@@ -1628,18 +1651,17 @@ private struct CaseRewardCover: View {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(alignment: .top, spacing: 12) {
                         VStack(alignment: .leading, spacing: 10) {
-                            ruleLine("Each league room holds up to \(Seed.leagueSize) players. Your rank is based on the XP you earn from cases.")
+                            ruleLine("Each league room holds up to \(Seed.leagueSize) players. Your rank is based on the score you earn from cases.")
                             ruleLine(zones.movesPlayers
                                      ? "Every Monday, the top \(zones.promote) are promoted, the middle \(zones.stay) stay, and the bottom \(zones.demote) are demoted."
                                      : "Every Monday, the top third are promoted, the middle third stay, and the bottom third are demoted — once the room has at least \(Seed.leagueMinPlayers) players.")
-                            ruleLine("Weekly Rewards: Top 3 earn \(Seed.leagueTopThreeReward) coins, promotion zone \(Seed.leaguePromotionReward), and safe zone \(Seed.leagueSafeReward).")
                         }
                         VixClip(anim: .tail, size: 76, fallback: .idea)
                     }
                 }
             }
             Spacer(minLength: 8)
-            CXButton(title: "I'll take the next case") { withAnimation { page = 1 } }
+            CXButton(title: "I'll take the next case") { onDone() }
         }
         .padding(.horizontal, 20).padding(.bottom, 24)
         .overlay(alignment: .top) { ConfettiBurst().padding(.top, 30) }
@@ -1657,7 +1679,7 @@ private struct CaseRewardCover: View {
             Text("\(e.weeklyXP)").font(CX.heading(17)).foregroundStyle(CX.teal)
         }
         .padding(14)
-        .background(.white, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .background(CX.paper, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
             .stroke(highlighted ? CX.orange : CX.hairline, lineWidth: highlighted ? 2.5 : 1.5))
     }
@@ -1669,47 +1691,6 @@ private struct CaseRewardCover: View {
         }
     }
 
-    private var streakPage: some View {
-        VStack(spacing: 18) {
-            Spacer()
-            Image(systemName: "flame.fill").font(.system(size: 120))
-                .foregroundStyle(LinearGradient(colors: [.orange, CX.gold], startPoint: .top, endPoint: .bottom))
-                .bounceIn()
-            Text("\(app.streak) DAY STREAK").font(CX.title(32)).foregroundStyle(CX.navySoft)
-            Text("Solve a case every day to keep the flame alive.")
-                .font(CX.body(16)).foregroundStyle(CX.navySoft).multilineTextAlignment(.center)
-            Spacer()
-            CXButton(title: "Continue") { withAnimation { page = 2 } }
-        }
-        .padding(.horizontal, 22).padding(.bottom, 24)
-    }
-
-    private var coinsPage: some View {
-        VStack(spacing: 18) {
-            Spacer()
-            VixClip(anim: .tail, size: 190, fallback: .cheer).bounceIn()
-            Text("You've earned \(coins) coins!").font(CX.title(30)).foregroundStyle(CX.navySoft)
-                .multilineTextAlignment(.center)
-            CXCard {
-                VStack(alignment: .leading, spacing: 10) {
-                    rewardBullet("Coins are your in-game currency")
-                    rewardBullet("Use them to buy Streak Freezes or unlock breakdowns")
-                    rewardBullet("Keep playing, keep earning")
-                }.frame(maxWidth: .infinity, alignment: .leading)
-            }
-            Spacer()
-            CXButton(title: "Back to Ward") { onDone() }
-        }
-        .padding(.horizontal, 22).padding(.bottom, 24)
-        .overlay(alignment: .top) { ConfettiBurst().padding(.top, 40) }
-    }
-
-    private func rewardBullet(_ t: String) -> some View {
-        HStack(alignment: .top, spacing: 8) {
-            Image(systemName: "checkmark.circle.fill").foregroundStyle(CX.teal)
-            Text(t).font(CX.body(15)).foregroundStyle(CX.navySoft).fixedSize(horizontal: false, vertical: true)
-        }
-    }
 }
 
 // MARK: - Review sheets (slide up from the bottom for reference)
@@ -1764,6 +1745,21 @@ private struct HistoryReview: View {
                                 Text(b).font(CX.body(15)).foregroundStyle(CX.navy)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
+                        }
+                        // Grouped findings (e.g. exam by system): a heading with
+                        // its findings beneath it — matches the main case flow.
+                        ForEach(card.groups) { g in
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text(g.system).font(CX.heading(16)).foregroundStyle(CX.navy)
+                                ForEach(g.findings, id: \.self) { f in
+                                    HStack(alignment: .top, spacing: 8) {
+                                        Circle().fill(CX.teal).frame(width: 5, height: 5)
+                                            .padding(.top, 7).padding(.leading, 6)
+                                        Text(f).font(CX.body(15)).foregroundStyle(CX.navy)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    }
+                                }
+                            }.frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 }

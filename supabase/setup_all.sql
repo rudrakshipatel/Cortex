@@ -8,14 +8,12 @@
 --   2. daily_kind.sql     — allow publishing "daily" cases
 --   3. leaderboard.sql    — global leaderboard
 --   4. server_grading.sql — answer-stripped feeds + server-side grading (locks
---                           the content/emergencies tables to anon)
+--                           the content table to anon)
 --   5. profiles.sql       — per-account cloud-synced game state
 --   6. leagues.sql        — real weekly leagues, rooms of <=30
 --
 -- NOT included here (do these manually — see SETUP.md):
 --   • Adding your admin user id to public.admins
---   • The pg_cron job for emergency push (needs the Edge Function + your
---     service_role key — never commit that key)
 -- ============================================================================
 
 
@@ -32,8 +30,7 @@
 create extension if not exists pgcrypto;
 
 -- APNs device tokens of every install (so the server can push to all users).
--- `timezone` is the device's IANA zone (e.g. "Asia/Kolkata") used to fire
--- emergencies at each user's local time.
+-- `timezone` is the device's IANA zone (e.g. "Asia/Kolkata").
 create table if not exists public.devices (
   id          uuid primary key default gen_random_uuid(),
   apns_token  text unique not null,
@@ -43,8 +40,8 @@ create table if not exists public.devices (
 
 -- Upsert a device + its timezone without exposing the table to clients.
 -- Only accept a timezone that Postgres recognises as a real IANA zone; any other
--- value (a malformed or malicious client string) is stored as NULL so it can
--- never reach the emergency sender. Tokens are validated as non-empty too.
+-- value (a malformed or malicious client string) is stored as NULL. Tokens are
+-- validated as non-empty too.
 create or replace function public.register_device(p_token text, p_timezone text)
 returns void language sql security definer set search_path = public as $$
   insert into public.devices (apns_token, timezone)
@@ -65,28 +62,7 @@ create table if not exists public.content (
   created_at  timestamptz not null default now()
 );
 
--- Scheduled emergency cases. `payload` is a single clinical-case object.
--- The alert fires at `local_hour:local_minute` on `send_date` *in each user's
--- own timezone*, so 8 PM means 8 PM local for everyone.
-create table if not exists public.emergencies (
-  id           uuid primary key default gen_random_uuid(),
-  payload      jsonb not null,
-  send_date    date not null,
-  local_hour   int  not null,
-  local_minute int  not null,
-  created_at   timestamptz not null default now()
-);
-
--- One row per (emergency, timezone) once delivered, so each zone fires once.
-create table if not exists public.emergency_sends (
-  emergency_id uuid not null references public.emergencies(id) on delete cascade,
-  timezone     text not null,
-  sent_at      timestamptz not null default now(),
-  primary key (emergency_id, timezone)
-);
-alter table public.emergency_sends enable row level security;  -- service-role only
-
--- Who is allowed to publish content / broadcast emergencies.
+-- Who is allowed to publish content.
 -- After creating your admin auth user, insert its id here (see README).
 create table if not exists public.admins (
   id uuid primary key references auth.users(id) on delete cascade
@@ -97,7 +73,6 @@ create table if not exists public.admins (
 -- ---------------------------------------------------------------------------
 alter table public.devices     enable row level security;
 alter table public.content     enable row level security;
-alter table public.emergencies enable row level security;
 alter table public.admins      enable row level security;
 
 -- Anyone may register their device token (insert only; tokens are never read by clients).
@@ -112,17 +87,6 @@ create policy "read content" on public.content
 
 drop policy if exists "admin write content" on public.content;
 create policy "admin write content" on public.content
-  for all to authenticated
-  using (exists (select 1 from public.admins a where a.id = auth.uid()))
-  with check (exists (select 1 from public.admins a where a.id = auth.uid()));
-
--- Emergencies are world-readable (clients fetch the case after a push); admins write.
-drop policy if exists "read emergencies" on public.emergencies;
-create policy "read emergencies" on public.emergencies
-  for select to anon, authenticated using (true);
-
-drop policy if exists "admin write emergencies" on public.emergencies;
-create policy "admin write emergencies" on public.emergencies
   for all to authenticated
   using (exists (select 1 from public.admins a where a.id = auth.uid()))
   with check (exists (select 1 from public.admins a where a.id = auth.uid()));
@@ -233,8 +197,8 @@ alter table public.leaderboard enable row level security;
 -- tests[].helpful, treatments[].appropriate, their per-option rationale/tag,
 -- and the outcome/mentor text). If
 -- clients can read the table, they can read every answer. After this migration:
---   • the content/emergencies tables are NOT readable by anon at all;
---   • clients fetch questions through get_cases() / get_emergencies(), which
+--   • the content table is NOT readable by anon at all;
+--   • clients fetch questions through get_cases(), which
 --     return the payload with the answer key STRIPPED OUT;
 --   • the score is computed by grade_case() on the server from the stored
 --     answers; the full answer is only returned in response to a graded attempt.
@@ -256,7 +220,7 @@ returns jsonb language sql immutable as $$
 $$;
 
 -- 1b) Wrapper-aware strip: daily payloads nest the case under "case"
---     ({date, case:{...}}); clinical/emergency payloads ARE the case.
+--     ({date, case:{...}}); clinical payloads ARE the case.
 create or replace function public.strip_answers(p jsonb)
 returns jsonb language sql immutable as $$
   select case
@@ -275,21 +239,6 @@ language sql stable security definer set search_path = public as $$
   order by c.created_at asc;
 $$;
 grant execute on function public.get_cases() to anon, authenticated;
-
-create or replace function public.get_emergencies()
-returns table (id uuid, payload jsonb, send_date date, local_hour int, local_minute int)
-language sql stable security definer set search_path = public as $$
-  select e.id, public.strip_answers(e.payload), e.send_date, e.local_hour, e.local_minute
-  from public.emergencies e
-  order by e.send_date desc;
-$$;
-grant execute on function public.get_emergencies() to anon, authenticated;
-
-create or replace function public.get_emergency(p_id uuid)
-returns jsonb language sql stable security definer set search_path = public as $$
-  select public.strip_answers(payload) from public.emergencies where id = p_id;
-$$;
-grant execute on function public.get_emergency(uuid) to anon, authenticated;
 
 -- 3) Per-user attempt log. Ties each graded attempt to an authenticated player
 --    so grading can be rate-limited and abuse detected. RPC-only (no client RLS).
@@ -358,11 +307,7 @@ begin
     return jsonb_build_object('error', 'rate limited');
   end if;
 
-  if p_source = 'emergency' then
-    select payload into pay from public.emergencies where id = p_id;
-  else
-    select payload into pay from public.content where id = p_id;
-  end if;
+  select payload into pay from public.content where id = p_id;
   if pay is null then
     return jsonb_build_object('error', 'not found');
   end if;
@@ -459,7 +404,6 @@ grant  execute on function public.grade_case(text, uuid, int[], int, int[], text
 --    be scraped). Access is only through the stripped feeds + grade_case above.
 --    Admin write policies (from schema.sql) are unchanged.
 drop policy if exists "read content" on public.content;
-drop policy if exists "read emergencies" on public.emergencies;
 
 -- 5) Refresh PostgREST so the new RPCs are visible immediately.
 notify pgrst, 'reload schema';

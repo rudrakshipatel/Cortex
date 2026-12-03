@@ -10,6 +10,7 @@
 // (SUPABASE_URL and SUPABASE_ANON_KEY are injected automatically.)
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { creditGate, chargeCredits, insufficientCredits, geminiSpend } from "../_shared/credits.ts";
 
 const GEMINI_MODEL = Deno.env.get("GEMINI_MODEL") ?? "gemini-2.0-flash";
 const MAX_TOKENS = 800;
@@ -47,7 +48,7 @@ function friendlyError(provider: string, status: number, detail: string): string
   return `The AI tutor couldn't answer right now. Please try again.`;
 }
 
-async function askGemini(system: string, history: ChatMessage[]): Promise<string> {
+async function askGemini(system: string, history: ChatMessage[]): Promise<{ reply: string; raw: unknown }> {
   const key = Deno.env.get("GEMINI_API_KEY");
   if (!key) throw new Error("Gemini is not configured on the server.");
   const contents = history.map((m) => ({
@@ -67,8 +68,9 @@ async function askGemini(system: string, history: ChatMessage[]): Promise<string
   });
   if (!res.ok) throw new Error(friendlyError("Gemini", res.status, await res.text()));
   const data = await res.json();
-  return (data.candidates?.[0]?.content?.parts ?? [])
+  const reply = (data.candidates?.[0]?.content?.parts ?? [])
     .map((p: { text?: string }) => p.text ?? "").join("").trim();
+  return { reply, raw: data };
 }
 
 Deno.serve(async (req) => {
@@ -98,8 +100,15 @@ Deno.serve(async (req) => {
 
   const system = systemPrompt(payload.caseContext ?? "(no case details provided)");
 
+  // AI credits: Ask Dr. Vix always costs credits (no free-case exemption).
+  const service = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+  const gate = await creditGate(service, userData.user.id);
+  if (!gate.allowed) return insufficientCredits();
+
   try {
-    const reply = await askGemini(system, history);
+    const { reply, raw } = await askGemini(system, history);
+    await chargeCredits(service, userData.user.id, "ask_ai",
+      { extra: geminiSpend(GEMINI_MODEL, raw as { usageMetadata?: Record<string, number> }) });
     if (!reply) return json({ error: "The AI returned an empty response. Try again." }, 502);
     return json({ reply });
   } catch (e) {

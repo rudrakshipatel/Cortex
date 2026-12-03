@@ -2,17 +2,15 @@ import Foundation
 
 // MARK: - Bulk-import JSON format
 //
-// A single JSON object may contain "clinical", "daily" and/or "emergencies"
-// arrays. The case body is the same CaseDTO format everywhere. Clinical and
-// daily entries are written the same way — the case's fields at the top level —
-// with daily adding a "date". Emergencies still wrap the case under "case" and
-// add a "sendAt" date-time. IDs are generated automatically; optional fields
-// fall back to sensible defaults.
+// A single JSON object may contain "clinical" and/or "daily" arrays. The case
+// body is the same CaseDTO format everywhere. Clinical and daily entries are
+// written the same way — the case's fields at the top level — with daily adding
+// a "date". IDs are generated automatically; optional fields fall back to
+// sensible defaults.
 
 struct ImportPayload: Codable {
     var clinical: [CaseDTO]?
     var daily: [DailyDTO]?
-    var emergencies: [EmergencyDTO]?
 }
 
 /// A daily case + the calendar day it should appear on.
@@ -61,21 +59,6 @@ struct DailyDTO: Codable {
     }
 }
 
-/// A case to broadcast as an emergency + when it should go live (stays 3h).
-struct EmergencyDTO: Codable {
-    var sendAt: String?          // ISO-8601, e.g. "2026-06-22T20:00:00Z"; defaults to now
-    var clinicalCase: CaseDTO
-
-    private enum CodingKeys: String, CodingKey {
-        case sendAt
-        case clinicalCase = "case"   // JSON key is "case"
-    }
-
-    func toModel(_ label: String) throws -> EmergencyCase {
-        EmergencyCase(clinicalCase: try clinicalCase.toModel("\(label) case"),
-                      fireDate: DateParse.dateTime(sendAt) ?? Date())
-    }
-}
 
 /// Lenient date parsing for import strings.
 enum DateParse {
@@ -269,9 +252,9 @@ struct TreatmentDTO: Codable {
 
 // MARK: - Result & errors
 
-struct ImportSummary { var clinical = 0; var daily = 0; var emergencies = 0
-    var total: Int { clinical + daily + emergencies }
-    var text: String { "Added \(clinical) clinical, \(daily) daily, \(emergencies) emergency case(s)." }
+struct ImportSummary { var clinical = 0; var daily = 0
+    var total: Int { clinical + daily }
+    var text: String { "Added \(clinical) clinical, \(daily) daily case(s)." }
 }
 
 enum ImportError: LocalizedError {
@@ -281,7 +264,7 @@ enum ImportError: LocalizedError {
         case .empty:        return "The JSON is empty."
         case .parse(let m): return "Couldn't read the JSON: \(m)"
         case .field(let m): return m
-        case .nothing:      return "No items found. Use top-level \"clinical\", \"daily\" or \"emergencies\" arrays."
+        case .nothing:      return "No items found. Use top-level \"clinical\" or \"daily\" arrays."
         }
     }
 }

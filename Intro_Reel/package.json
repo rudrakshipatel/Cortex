@@ -1,0 +1,25 @@
+{
+  "name": "cortex-intro-reel",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Cortex \u2014 first introduction reel (9:16, 1080x1920, 30fps). Remotion source.",
+  "type": "module",
+  "scripts": {
+    "studio": "remotion studio src/index.ts",
+    "music": "node tools/make-audio.mjs",
+    "render": "remotion render src/index.ts CortexIntro out/cortex-intro-raw.mp4",
+    "finish": "bash tools/finish.sh"
+  },
+  "dependencies": {
+    "@remotion/cli": "4.0.537",
+    "@remotion/google-fonts": "4.0.537",
+    "@rive-app/webgl2-advanced": "^2.39.1",
+    "react": "19.1.0",
+    "react-dom": "19.1.0",
+    "remotion": "4.0.537"
+  },
+  "devDependencies": {
+    "@types/react": "19.1.8",
+    "typescript": "5.7.2"
+  }
+}

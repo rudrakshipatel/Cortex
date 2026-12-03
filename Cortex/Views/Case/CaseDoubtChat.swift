@@ -122,7 +122,7 @@ struct CaseDoubtChat: View {
                 Text("\(Self.providerLabel) is thinking…").font(CX.label(13)).foregroundStyle(CX.navySoft)
             }
             .padding(.horizontal, 14).padding(.vertical, 10)
-            .background(.white, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .background(CX.paper, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(CX.hairline, lineWidth: 1))
             Spacer(minLength: 40)
         }
@@ -134,7 +134,7 @@ struct CaseDoubtChat: View {
                 .lineLimit(1...4)
                 .focused($inputFocused)
                 .padding(.horizontal, 14).padding(.vertical, 10)
-                .background(.white, in: Capsule())
+                .background(CX.paper, in: Capsule())
                 .overlay(Capsule().stroke(CX.hairline, lineWidth: 1.5))
             Button { send() } label: {
                 Image(systemName: "arrow.up.circle.fill").font(.system(size: 34))
@@ -152,6 +152,8 @@ struct CaseDoubtChat: View {
     private func send() {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !sending else { return }
+        // Ask Dr. Vix costs AI credits — offer a top-up instead of a failed send.
+        guard SupabaseService.shared.hasCredits else { SupabaseService.shared.outOfCredits = true; return }
         input = ""
         error = nil
         inputFocused = false

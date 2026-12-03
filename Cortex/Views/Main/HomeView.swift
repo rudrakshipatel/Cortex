@@ -1,179 +1,29 @@
 import SwiftUI
 
-// MARK: - Home tab (daily + random + emergency)
-struct HomeView: View {
+// MARK: - Random case card (surprise unsolved case)
+/// A single "RANDOM CASE" card: a surprise unsolved clinical case that costs
+/// Self-contained — it picks its own case, presents it through
+/// its own cover, and re-rolls once the case is dismissed. Sits at the top of
+/// the Practice and Simulator tabs.
+struct RandomCaseCard: View {
     @EnvironmentObject var app: AppState
     @EnvironmentObject var store: ContentStore
-    @State private var active: ClinicalCase?
-    @State private var activeKind: CaseKind = .random
-    @State private var activeDayKey: Int?
     @State private var randomCase: ClinicalCase?
-    @State private var showNoLife = false
-    /// After finishing a random case we chain straight into the next one; this
-    /// remembers the case we just played so we don't immediately re-serve it.
-    @State private var chainRandom = false
-    @State private var lastRandomID: UUID?
-    /// Drives live re-evaluation of the emergency window (opens/closes on time).
-    @State private var now = Date()
-    @State private var lastEmergencyPoll = Date.distantPast
-    private let ticker = Timer.publish(every: 15, on: .main, in: .common).autoconnect()
-
-    enum CaseKind { case daily, random, emergency }
-
-    /// The case scheduled as today's Daily Case (matched by calendar day), if any.
-    private func dailyCase(forDay day: Int) -> ClinicalCase? {
-        store.dailyCase(forDay: day)
-    }
-    /// The most recent emergency still inside its 3-hour window at `now`, if any.
-    private var activeEmergency: EmergencyCase? {
-        store.emergencies
-            .filter { now >= $0.fireDate && now < $0.expiry }
-            .sorted { $0.fireDate > $1.fireDate }.first
-    }
+    @State private var active: ClinicalCase?
 
     var body: some View {
-        let today = app.todayKey
-        return AppBackground {
-            VStack(spacing: 0) {
-                TopBar()
-                ScrollView(showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: 16) {
-                        HStack(spacing: 12) {
-                            Text("Welcome, Doctor").font(CX.title(26)).foregroundStyle(CX.navy)
-                            Spacer()
-                            VixClip(anim: .wave, size: 56, fallback: .idle)
-                        }
-
-                        if let ec = activeEmergency { emergencyCard(ec) }
-
-                        if let c = dailyCase(forDay: today) {
-                            dailyCard(c, day: today)
-                        } else {
-                            EmptyStateCard(title: "No daily case today",
-                                           body: "No case is scheduled for today. Daily cases are pinned to a calendar day (GMT).")
-                        }
-
-                        randomCard()
-                    }
-                    .padding(.horizontal, 18).padding(.top, 6).padding(.bottom, 24)
-                }
-            }
-        }
-        .fullScreenCover(item: $active, onDismiss: { advanceAfterDismiss() }) { c in
-            CaseFlow(clinicalCase: c, consumesLife: activeKind == .random, onFinish: { _ in
-                if activeKind == .daily, let day = activeDayKey { app.markDailySolved(day: day) }
-                // Finishing a random case automatically opens the next one.
-                if activeKind == .random { lastRandomID = active?.id; chainRandom = true }
-            })
-        }
-        .alert("Not enough Energy", isPresented: $showNoLife) { Button("OK") {} } message: {
-            Text("Each case costs \(AppState.energyText(AppState.randomCaseEnergyCost)) energy, which refills over time (full in about a day). Go Pro and they cost only \(AppState.energyText(AppState.proCaseEnergyCost)). Daily and Emergency cases are always free.")
-        }
-        .onReceive(ticker) { t in
-            now = t
-            // Poll for newly-broadcast emergencies (~every 45s) so a live one's
-            // card appears while Home is open. The alert is delivered by the
-            // server push, so no local notification is fired here.
-            if t.timeIntervalSince(lastEmergencyPoll) > 45 {
-                lastEmergencyPoll = t
-                Task { store.setServerEmergencies(await SupabaseService.shared.fetchActiveEmergencies()) }
-            }
-        }
-        .onAppear { now = Date(); app.refreshForNewDay(); ensureRandom() }
-    }
-
-    // MARK: Cards
-
-    /// Active emergency — red, with a live countdown and a blinking siren border.
-    private func emergencyCard(_ ec: EmergencyCase) -> some View {
-        let c = ec.clinicalCase
-        return Button {
-            activeKind = .emergency; active = c
-        } label: {
-            CXCard {
-                VStack(alignment: .leading, spacing: 10) {
-                    Image(c.heroImageName)
-                        .resizable().scaledToFill()
-                        .frame(maxWidth: .infinity).frame(height: 120)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    HStack {
-                        Label("EMERGENCY", systemImage: "cross.case.fill")
-                            .font(CX.label(13)).foregroundStyle(.red)
-                        Spacer()
-                        HStack(spacing: 4) {
-                            Image(systemName: "timer").foregroundStyle(.red)
-                            // Guard the range so lowerBound is always < upperBound.
-                            Text(timerInterval: min(now, ec.expiry.addingTimeInterval(-1))...ec.expiry, countsDown: true)
-                                .font(CX.label(13)).foregroundStyle(.red).monospacedDigit()
-                        }
-                    }
-                    Text(c.specialty).font(CX.heading(20)).foregroundStyle(CX.navy)
-                    Text("\(c.patientName), \(c.age) · \(c.chiefComplaint)")
-                        .font(CX.body(14)).foregroundStyle(CX.navySoft).fixedSize(horizontal: false, vertical: true)
-                    Text("Tap to respond — vanishes when the timer ends. Free to play.")
-                        .font(CX.label(12)).foregroundStyle(.red)
-                }.frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .modifier(SirenBorder())
-        }.buttonStyle(PressStyle())
-    }
-
-    /// Today's daily case — free to play, solvable once. (Provision: set the
-    /// case's `imageName`/`title`/`teaser` to make it a full illustrated card.)
-    private func dailyCard(_ c: ClinicalCase, day: Int) -> some View {
-        CaseHeroCard(clinicalCase: c, skill: app.skill,
-                     costsEnergy: false, solved: app.solvedDaily(day: day),
-                     kicker: "DAILY CASE", solveTitle: "Solve daily case") {
-            activeKind = .daily; activeDayKey = day; active = c
-        }
-    }
-
-    /// Ensures `randomCase` holds a valid unsolved case to preview & play. Keeps
-    /// the same case stable until it's solved (so the teaser matches the button).
-    /// When `excluding` is set we always re-pick, avoiding that case if any other
-    /// unsolved case is available (used when chaining to the next random case).
-    private func ensureRandom(excluding excludeID: UUID? = nil) {
-        var unsolved = store.clinicalCases.filter { !app.isCaseSolved($0.id) }
-        if let ex = excludeID {
-            let others = unsolved.filter { $0.id != ex }
-            if !others.isEmpty { unsolved = others }
-        } else if let c = randomCase, unsolved.contains(where: { $0.id == c.id }) {
-            return
-        }
-        randomCase = unsolved.randomElement()
-    }
-
-    /// Runs after a case cover closes. If the player just finished a random case,
-    /// pick the next unsolved one and — energy permitting — open it immediately
-    /// so cases flow one into the next without a trip back to Home.
-    private func advanceAfterDismiss() {
-        let chaining = chainRandom
-        let justPlayed = lastRandomID
-        chainRandom = false
-        lastRandomID = nil
-        ensureRandom(excluding: chaining ? justPlayed : nil)
-        guard chaining, let next = randomCase, app.canAfford(life: app.randomCaseCost) else { return }
-        activeKind = .random
-        // Re-present once the dismissal animation has settled.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { active = next }
-    }
-
-    /// A surprise case from the practice collection — costs Energy. Only ever
-    /// picks cases the user hasn't already solved; solved cases never reappear.
-    @ViewBuilder private func randomCard() -> some View {
-        let total = store.clinicalCases.count
         Group {
             if let c = randomCase {
                 CaseHeroCard(clinicalCase: c, skill: app.skill,
-                             costsEnergy: true, kicker: "RANDOM CASE", solveTitle: "Solve the case") {
-                    guard app.canAfford(life: app.randomCaseCost) else { showNoLife = true; return }
-                    activeKind = .random; active = c
+                             costsEnergy: true, kicker: "RANDOM CASE", solveTitle: "Solve the case",
+                             showTeaser: false) {
+                    active = c
                 }
             } else {
                 CXCard {
                     VStack(alignment: .leading, spacing: 8) {
-                        Label("RANDOM CASE", systemImage: "shuffle").font(CX.label(13)).foregroundStyle(CX.orange)
-                        Text(total == 0 ? "Add practice cases to enable this."
+                        Label("RANDOM CASE", systemImage: "shuffle").cxKicker(CX.orange, size: 12)
+                        Text(store.clinicalCases.isEmpty ? "Add practice cases to enable this."
                                         : "You've solved every practice case! 🎉 New ones will appear here.")
                             .font(CX.body(15)).foregroundStyle(CX.navySoft).fixedSize(horizontal: false, vertical: true)
                     }.frame(maxWidth: .infinity, alignment: .leading)
@@ -181,86 +31,84 @@ struct HomeView: View {
             }
         }
         .onAppear { ensureRandom() }
-    }
-
-    private func rewardChip(_ icon: String, _ text: String, _ color: Color) -> some View {
-        HStack(spacing: 4) {
-            Image(systemName: icon).foregroundStyle(color)
-            Text(text).font(CX.label(13)).foregroundStyle(CX.navy)
+        // Re-roll on the way back so a case that was just solved isn't offered again.
+        .fullScreenCover(item: $active, onDismiss: { app.surfaceQueuedSetback(); ensureRandom() }) { c in
+            CaseFlow(clinicalCase: c)
         }
     }
-}
 
-// MARK: - Ambulance-siren blinking red border
-struct SirenBorder: ViewModifier {
-    @State private var on = false
-    func body(content: Content) -> some View {
-        content
-            .overlay(
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .stroke(Color.red, lineWidth: on ? 4 : 1.5)
-                    .shadow(color: .red.opacity(on ? 0.9 : 0.15), radius: on ? 14 : 2)
-            )
-            .onAppear {
-                withAnimation(.easeInOut(duration: 0.55).repeatForever(autoreverses: true)) { on = true }
-            }
+    /// Keeps `randomCase` holding a valid unsolved case to preview & play, stable
+    /// until it's solved. Only ever picks cases the user hasn't already solved;
+    /// solved cases never reappear.
+    private func ensureRandom() {
+        let available = store.clinicalCases.filter { app.availableForRandom($0.id) }
+        if let c = randomCase, available.contains(where: { $0.id == c.id }) { return }
+        randomCase = available.randomElement()
     }
 }
 
-// MARK: - Practice Cases tab (Clinical + Emergency)
+// MARK: - Practice Cases tab (Clinical)
 struct PracticeView: View {
     @EnvironmentObject var app: AppState
     @EnvironmentObject var store: ContentStore
+    /// The guided tour (from MainTabView) — used to auto-scroll the spotlight
+    /// target into view. Optional so the view still builds in isolation.
+    var coach: CoachTour? = nil
     @State private var active: ClinicalCase?
-    @State private var showNoLife = false
     /// The case each specialty is currently offering: a random one the player
     /// hasn't solved. Held in state so the card doesn't re-roll as it redraws;
     /// re-rolled once the offered case is solved.
     @State private var picks: [String: UUID] = [:]
 
-    /// The case collection as specialty buckets, in first-appearance order.
+    /// The case collection as specialty buckets, sorted alphabetically by name so
+    /// the cards always sit in the same fixed order regardless of load order.
     private var specialties: [(name: String, cases: [ClinicalCase])] {
-        var order: [String] = []
         var byName: [String: [ClinicalCase]] = [:]
         for c in store.clinicalCases {
-            if byName[c.specialty] == nil { order.append(c.specialty) }
             byName[c.specialty, default: []].append(c)
         }
-        return order.map { (name: $0, cases: byName[$0] ?? []) }
+        return byName.keys
+            .sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+            .map { (name: $0, cases: byName[$0] ?? []) }
     }
 
     var body: some View {
         AppBackground {
             VStack(spacing: 0) {
                 TopBar()
+                ScrollViewReader { proxy in
                 ScrollView(showsIndicators: false) {
                     LazyVStack(alignment: .leading, spacing: 14) {
+                        RandomCaseCard()
                         SectionTitle(text: "Clinical Cases")
-                        Text("Your permanent collection — browse and solve anytime.")
+                        Text("Your permanent collection - browse and solve anytime.")
                             .font(CX.body(14)).foregroundStyle(CX.navySoft)
                             .frame(maxWidth: .infinity, alignment: .leading)
                         if store.clinicalCases.isEmpty {
                             EmptyStateCard(title: "No clinical cases yet",
                                            body: "The permanent case collection appears here to browse and solve anytime.")
                         } else {
-                            ForEach(specialties, id: \.name) { sp in
+                            ForEach(Array(specialties.enumerated()), id: \.element.name) { idx, sp in
                                 if let next = offered(sp) {
-                                    DepartmentCard(dept: caseDept(next, "🩺"),
-                                                   allSolved: allSolved(sp),
-                                                   masterySolved: app.solvedCount(in: sp.name)) { launch(next) }
+                                    DepartmentCard(dept: caseDept(next, specialtyEmoji(next.specialty)),
+                                                   allSolved: allSolved(sp), tone: idx) { launch(next) }
+                                        .cxEntrance(delay: 0.05 * Double(min(idx, 6)))
+                                        .coachTargetIf(idx == 0, .practiceFirstBucket)
+                                        .coachScrollID(idx == 0 ? .practiceFirstBucket : nil)
                                 }
                             }
                         }
                     }
                     .padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 24)
                 }
+                .background {
+                    if let coach { CoachScrollProxy(tour: coach, proxy: proxy, owns: [.practiceFirstBucket]) }
+                }
+                }
             }
         }
         // Re-roll on the way back so a case that was just solved isn't offered again.
-        .fullScreenCover(item: $active, onDismiss: { roll() }) { c in CaseFlow(clinicalCase: c) }
-        .alert("Not enough Energy", isPresented: $showNoLife) { Button("OK") {} } message: {
-            Text("Each case costs \(AppState.energyText(AppState.randomCaseEnergyCost)) energy, which refills over time (full in about a day). Go Pro and they cost only \(AppState.energyText(AppState.proCaseEnergyCost)).")
-        }
+        .fullScreenCover(item: $active, onDismiss: { app.surfaceQueuedSetback(); roll() }) { c in CaseFlow(clinicalCase: c) }
         .onAppear { app.refreshForNewDay(); roll() }
     }
 
@@ -295,7 +143,6 @@ struct PracticeView: View {
     }
 
     private func launch(_ c: ClinicalCase) {
-        guard app.canAfford(life: app.randomCaseCost) else { showNoLife = true; return }
         active = c
     }
 }
@@ -304,6 +151,36 @@ struct PracticeView: View {
 func caseDept(_ c: ClinicalCase, _ emoji: String) -> Department {
     Department(name: c.specialty, emoji: emoji,
                teaser: "\(c.patientName), \(c.age), \(c.chiefComplaint)", caseRef: c)
+}
+
+/// A specialty-appropriate emoji for a Practice department card (heart for
+/// cardiology, eye for ophthalmology, …). Falls back to the stethoscope when
+/// the specialty isn't recognised.
+func specialtyEmoji(_ specialty: String) -> String {
+    let s = specialty.lowercased()
+    func any(_ keys: [String]) -> Bool { keys.contains { s.contains($0) } }
+    if any(["cardio", "heart", "cardiac"])                                 { return "🫀" }
+    if any(["neuro", "nervous", "stroke"])                                 { return "🧠" }
+    if any(["psychiat", "mental", "psych"])                                { return "💭" }
+    if any(["ophthal", "eye", "optic", "vision", "retina"])                { return "👁️" }
+    if any(["pulmon", "respir", "lung", "chest"])                          { return "🫁" }
+    if any(["nephro", "renal", "kidney"])                                  { return "🫘" }
+    if any(["gastro", "hepat", "liver", "digest", "bowel", "stomach", "gi"]) { return "🩺" }
+    if any(["ortho", "bone", "fracture", "joint", "musculo", "spine"])     { return "🦴" }
+    if any(["rheumat", "arthrit", "autoimmun"])                            { return "🦵" }
+    if any(["derm", "skin"])                                               { return "🧪" }
+    if any(["endocrin", "diabet", "thyroid", "hormone"])                   { return "🧬" }
+    if any(["hematol", "haematol", "blood"])                               { return "🩸" }
+    if any(["oncol", "cancer", "tumor", "tumour"])                         { return "🧬" }
+    if any(["infect", "microb", "viral", "bacter", "trop"])                { return "🦠" }
+    if any(["ent", "otolar", "otorhino", "ear", "nose", "throat"])         { return "👂" }
+    if any(["urol", "bladder", "urinary", "prostate"])                     { return "💧" }
+    if any(["obstet", "gynec", "gynaec", "pregnan", "maternal"])           { return "🤰🏻" }
+    if any(["pediatr", "paediatr", "child", "neonat"])                     { return "👶🏻" }
+    if any(["emergen", "trauma", "critical", "icu", "resus"])              { return "🚑" }
+    if any(["immun", "allerg"])                                            { return "🤧" }
+    if any(["dental", "dent", "oral"])                                     { return "🦷" }
+    return "🩺"
 }
 
 // MARK: - Shared empty state
@@ -324,69 +201,49 @@ struct EmptyStateCard: View {
 }
 
 // MARK: - Case card (mystery patient)
+/// A coloured print card: kicker, serif specialty, teaser, and the specialty
+/// illustration in a white disc with a play button tucked in. Cards rotate
+/// through the Curion tones and sit at a slight hand-placed tilt.
 struct DepartmentCard: View {
     let dept: Department
     var solved: Bool = false
     /// Every case in this specialty is solved: the card says so, and playing it
     /// replays one for practice.
     var allSolved: Bool = false
-    /// Cases solved in this specialty — drives the mastery progress chips.
-    var masterySolved: Int = 0
+    /// Position in the list — picks the card's colour/pattern and tilt.
+    var tone: Int? = nil
     var onPlay: () -> Void
 
-    private static let bronzeColor = Color(hex: 0xCD8B5A)
-
     var body: some View {
-        CXCard {
-            HStack(spacing: 14) {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 8) {
-                        Text(dept.emoji).font(.system(size: 22))
-                        Text(dept.name).font(CX.heading(21)).foregroundStyle(CX.navy)
-                        if solved || allSolved {
-                            Image(systemName: "checkmark.seal.fill").font(.system(size: 16)).foregroundStyle(CX.teal)
-                        }
+        let i = tone ?? CXTone.index(for: dept.name)
+        let t = CXTone.at(i)
+        HStack(spacing: 14) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) {
+                    Text(allSolved ? "ALL SOLVED · TAP TO PRACTISE AGAIN" : "CLINICAL CASE")
+                        .cxKicker(t.sub, size: 10)
+                    if solved || allSolved {
+                        Image(systemName: "checkmark.seal.fill").font(.system(size: 12)).foregroundStyle(t.text)
                     }
-                    if allSolved {
-                        Text("All solved · tap to practise again")
-                            .font(CX.label(12)).foregroundStyle(CX.teal)
-                    }
-                    Text(dept.teaser).font(CX.body(15)).foregroundStyle(CX.navySoft)
-                        .fixedSize(horizontal: false, vertical: true)
-                    masteryChips
                 }
-                Spacer(minLength: 4)
-                Button(action: onPlay) {
-                    Image(systemName: "play.fill").font(.system(size: 24))
-                        .foregroundStyle(.white)
-                        .frame(width: 58, height: 58)
-                        .background(CX.orangeButton, in: Circle())
-                        .shadow(color: CX.orange.opacity(0.4), radius: 8, y: 4)
-                }
-                .buttonStyle(PressStyle())
+                Text(dept.name).font(CX.title(26)).foregroundStyle(t.text)
+                    .lineLimit(1).minimumScaleFactor(0.7)
+                Text(dept.teaser).font(CX.body(14)).foregroundStyle(t.sub)
+                    .fixedSize(horizontal: false, vertical: true)
             }
+            Spacer(minLength: 4)
+            Button(action: onPlay) {
+                CXBadge(tone: t) { Text(dept.emoji).font(.system(size: 30)) }
+            }
+            .buttonStyle(PressStyle())
         }
-        .opacity(allSolved ? 0.88 : 1)
-    }
-
-    /// Three segmented mastery-trophy progress chips for this specialty.
-    private var masteryChips: some View {
-        let n = masterySolved
-        return HStack(spacing: 8) {
-            masteryChip(progress: min(n, AppState.bronzeSegment), of: AppState.bronzeSegment, color: Self.bronzeColor)
-            masteryChip(progress: max(0, min(n - AppState.bronzeMastery, AppState.silverSegment)), of: AppState.silverSegment, color: CX.teal)
-            masteryChip(progress: max(0, min(n - AppState.silverMastery, AppState.goldSegment)), of: AppState.goldSegment, color: CX.gold)
-        }
-    }
-
-    private func masteryChip(progress: Int, of total: Int, color: Color) -> some View {
-        let earned = progress >= total
-        return HStack(spacing: 5) {
-            Text("\(progress)/\(total)").font(CX.label(12)).foregroundStyle(CX.navy)
-            Image(systemName: "trophy.fill").font(.system(size: 13)).foregroundStyle(color)
-        }
-        .padding(.horizontal, 9).padding(.vertical, 5)
-        .background(earned ? color.opacity(0.22) : CX.navySoft.opacity(0.08), in: Capsule())
+        .padding(.horizontal, 20).padding(.vertical, 18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .cxTile(t.fill, pattern: t.pattern, corner: 26)
+        .shadow(color: CX.ink.opacity(0.12), radius: 10, y: 6)
+        .rotationEffect(.degrees(CXTone.tilt(i)))
+        .opacity(allSolved ? 0.92 : 1)
+        .padding(.vertical, 2)
     }
 }
 
@@ -400,7 +257,6 @@ struct LeaguesView: View {
     @State private var active: ClinicalCase?
     @State private var randomCase: ClinicalCase?
     @State private var showLearnMore = false
-    @State private var showNoLife = false
 
     private var tierColor: Color { app.league.color }
 
@@ -472,24 +328,21 @@ struct LeaguesView: View {
     var body: some View {
         ZStack {
             CX.appBackground.ignoresSafeArea()
-            tierColor.opacity(0.14).ignoresSafeArea()      // league-tier colour wash
+            PaperGrain().ignoresSafeArea().allowsHitTesting(false)
             VStack(spacing: 0) {
                 TopBar()
                 if app.qualifiedForLeague { qualifiedBody } else { notQualifiedBody }
             }
         }
-        .fullScreenCover(item: $active, onDismiss: { ensureRandom() }) { c in
+        .fullScreenCover(item: $active, onDismiss: { app.surfaceQueuedSetback(); ensureRandom() }) { c in
             CaseFlow(clinicalCase: c, consumesLife: true)
         }
-        .alert("Not enough Energy", isPresented: $showNoLife) { Button("OK") {} } message: {
-            Text("Each case costs \(AppState.energyText(AppState.randomCaseEnergyCost)) energy, which refills over time (full in about a day). Go Pro and they cost only \(AppState.energyText(AppState.proCaseEnergyCost)).")
-        }
-        .sheet(isPresented: $showLearnMore) { LeagueInfoSheet() }
+        .sheet(isPresented: $showLearnMore) { LeagueInfoSheet().trackScreen("League Info") }
         .alert("Promoted! 🎉", isPresented: Binding(get: { promotion != nil }, set: { if !$0 { promotion = nil } })) {
             Button("Awesome") { promotion = nil }
         } message: {
             if let r = promotion {
-                Text("You finished #\(r.rank) and moved up to the \(r.league.name) League.\n\n+\(r.coins) coins · +\(r.xp) XP")
+                Text("You finished #\(r.rank) and moved up to the \(r.league.name) League.\n\n+\(r.xp) score")
             }
         }
         .onAppear { app.refreshForNewDay(); ensureRandom(); loadingLeague = board.isEmpty }
@@ -506,10 +359,13 @@ struct LeaguesView: View {
         let need = max(0, AppState.casesToQualify - app.leagueCasesThisWeek)
         return ScrollView(showsIndicators: false) {
             VStack(spacing: 16) {
-                tierBadge.padding(.top, 8)
-                Text("\(app.league.name) League").font(CX.title(34)).foregroundStyle(CX.navy)
-                Text(app.league.subtitle).font(CX.heading(17)).foregroundStyle(CX.navySoft)
-                    .multilineTextAlignment(.center)
+                VStack(spacing: 16) {
+                    tierBadge.padding(.top, 8)
+                    Text("\(app.league.name) League").font(CX.title(34)).foregroundStyle(CX.navy)
+                    Text(app.league.subtitle).font(CX.heading(17)).foregroundStyle(CX.navySoft)
+                        .multilineTextAlignment(.center)
+                }
+                .coachTarget(.leagueBadge)
 
                 Image(systemName: "lock.fill").font(.system(size: 30)).foregroundStyle(CX.navySoft).padding(.top, 8)
 
@@ -536,9 +392,23 @@ struct LeaguesView: View {
 
     private var tierBadge: some View {
         ZStack {
-            Circle().fill(tierColor.opacity(0.22)).frame(width: 150, height: 150)
-            Circle().fill(tierColor.opacity(0.32)).frame(width: 112, height: 112)
-            Image(systemName: app.league.icon).font(.system(size: 56)).foregroundStyle(tierColor)
+            // Slow ripples ringing out from the tier disc.
+            TimelineView(.animation(minimumInterval: 1 / 30)) { tl in
+                let t = tl.date.timeIntervalSinceReferenceDate
+                ZStack {
+                    ForEach(0..<3, id: \.self) { i in
+                        let ph = (t * 0.3 + Double(i) / 3).truncatingRemainder(dividingBy: 1)
+                        Circle().stroke(tierColor.opacity(0.5 * (1 - ph)), lineWidth: 1.5)
+                            .frame(width: 112 + 60 * ph, height: 112 + 60 * ph)
+                    }
+                }
+            }
+            .frame(width: 172, height: 172)
+            Circle().fill(tierColor)
+                .overlay(CXPattern(kind: .ripples, color: .white, opacity: 0.18, fadeFrom: .topTrailing).clipShape(Circle()))
+                .frame(width: 112, height: 112)
+                .shadow(color: tierColor.opacity(0.35), radius: 12, y: 6)
+            Image(systemName: app.league.icon).font(.system(size: 50)).foregroundStyle(.white)
         }
     }
 
@@ -559,6 +429,7 @@ struct LeaguesView: View {
                         .font(CX.label(13)).foregroundStyle(CX.navySoft)
                 }
                 .padding(.top, 4)
+                .coachTarget(.leagueBadge)
 
                 if board.isEmpty {
                     VStack(spacing: 10) {
@@ -637,7 +508,7 @@ struct LeaguesView: View {
             Text("+\(e.weeklyXP)").font(CX.heading(17)).foregroundStyle(CX.teal)
         }
         .padding(14)
-        .background(.white, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .background(CX.paper, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(CX.orange, lineWidth: 2.5))
         .padding(.horizontal, 18).padding(.bottom, 6)
     }
@@ -671,7 +542,7 @@ struct LeaguesView: View {
     // MARK: Shared pieces
 
     private var inviteCard: some View {
-        ShareLink(item: "I've been climbing the weekly league on Cortex — real clinical cases, real ranks. Join me and let's see who tops the leaderboard! 🦊🩺") {
+        ShareLink(item: "I've been climbing the weekly league on Curion - real clinical cases, real ranks. Join me and let's see who tops the leaderboard! 🦊🩺") {
             CXCard {
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 4) {
@@ -704,7 +575,6 @@ struct LeaguesView: View {
         randomCase = unsolved.randomElement() ?? store.clinicalCases.randomElement()
     }
     private func solveCase() {
-        guard app.canAfford(life: app.randomCaseCost) else { showNoLife = true; return }
         ensureRandom()
         active = randomCase
     }
@@ -729,9 +599,9 @@ struct LeagueInfoSheet: View {
                     VStack(spacing: 14) {
                         CXCard {
                             VStack(alignment: .leading, spacing: 10) {
-                                infoLine("person.3.fill", "Each league room holds up to \(Seed.leagueSize) real players — when one fills, the next players start a fresh room in the same league. Your rank is the XP you earn from cases this week.")
+                                infoLine("person.3.fill", "Each league room holds up to \(Seed.leagueSize) real players - when one fills, the next players start a fresh room in the same league. Your rank is the score you earn from cases this week.")
                                 infoLine("arrow.up.circle.fill", "Every week the top third of your room are promoted to the next league (Bronze → Silver → Gold → … → Diamond), the middle third stay, and the bottom third drop a league. A room needs at least \(Seed.leagueMinPlayers) players before anyone moves.")
-                                infoLine("dollarsign.circle.fill", "Promoted players earn coins + XP scaled by their finishing rank and the league they reach — the higher the league, the bigger the reward.")
+                                infoLine("bolt.fill", "Promoted players earn a score bonus scaled by their finishing rank and the league they reach - the higher the league, the bigger the reward.")
                             }.frame(maxWidth: .infinity, alignment: .leading)
                         }
                         Text("THE LEAGUES").font(CX.label(13)).foregroundStyle(CX.navySoft)
@@ -779,9 +649,6 @@ struct MeView: View {
     @EnvironmentObject var app: AppState
     @State private var editingName = false
     @State private var draftName = ""
-    @State private var showShop = false
-    @State private var showTrophies = false
-    @State private var showCoinsInfo = false
     @State private var confirmLogout = false
     @State private var confirmDelete = false
     @State private var deleting = false
@@ -814,19 +681,14 @@ struct MeView: View {
                         editProfileButton
 
                         leagueCard()
-                        trophiesCard
 
-                        // 2×2 stat grid (matches the video)
+                        // Stat row
                         HStack(spacing: 12) {
-                            statBox("🔥", "\(app.streak)", "Day Streak")
-                            statBox("⚡️", "\(app.lifetimeXP)", "Lifetime XP")
-                        }
-                        HStack(spacing: 12) {
-                            statBox("📗", "\(app.casesFinished)", "Cases")
-                            statBox("🏅", "\(app.topThreeFinishes)", "Top 3 Finishes")
+                            statBox("⚡️", "\(app.lifetimeXP)", "Lifetime Score", .mustard)
+                            statBox("📗", "\(app.casesFinished)", "Cases", .olive)
                         }
 
-                        coinsCard
+                        AverageScoreCard()
 
                         settingsList
                         Text(CX.versionLabel).font(CX.label(12)).foregroundStyle(CX.navySoft)
@@ -835,15 +697,12 @@ struct MeView: View {
                 }
             }
         }
-        .sheet(isPresented: $showShop) { StreakFreezeShop() }
-        .sheet(isPresented: $showTrophies) { TrophyDetailSheet() }
-        .sheet(isPresented: $showCoinsInfo) { CoinsInfoSheet() }
         .sheet(item: $infoPage) { page in
             switch page {
-            case .terms:   TermsOfUseView()
-            case .privacy: PrivacyPolicyView()
-            case .faqs:    FAQsView()
-            case .support: SupportView()
+            case .terms:   TermsOfUseView().trackScreen("Terms of Use")
+            case .privacy: PrivacyPolicyView().trackScreen("Privacy Policy")
+            case .faqs:    FAQsView().trackScreen("FAQs")
+            case .support: SupportView().trackScreen("Support")
             }
         }
         .alert("Edit Profile", isPresented: $editingName) {
@@ -853,15 +712,15 @@ struct MeView: View {
         } message: {
             Text("Shown on your profile and the global leaderboard.")
         }
-        .confirmationDialog("Log out of Cortex?", isPresented: $confirmLogout, titleVisibility: .visible) {
+        .confirmationDialog("Log out of Curion?", isPresented: $confirmLogout, titleVisibility: .visible) {
             Button("Log Out", role: .destructive) {
                 // Save this account's progress, then sign out (returns to sign-in).
                 Task { await app.unbindAccount(); SupabaseService.shared.signOutPlayer() }
             }
             Button("Stay Logged In", role: .cancel) {}
         } message: {
-            Text(SupabaseService.shared.userEmail.map { "Signed in as \($0).\nYour progress is saved to your account — you'll need to sign in again to play." }
-                 ?? "Your progress is saved to your account — you'll need to sign in again to play.")
+            Text(SupabaseService.shared.userEmail.map { "Signed in as \($0).\nYour progress is saved to your account - you'll need to sign in again to play." }
+                 ?? "Your progress is saved to your account - you'll need to sign in again to play.")
         }
         .confirmationDialog("Delete your account?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete Account", role: .destructive) {
@@ -883,12 +742,12 @@ struct MeView: View {
         .alert("Delete Account", isPresented: Binding(get: { deleteError != nil }, set: { if !$0 { deleteError = nil } })) {
             Button("OK") {}
         } message: { Text(deleteError ?? "") }
-        .sheet(isPresented: $showSignIn) { EmailSignInSheet() }
+        .sheet(isPresented: $showSignIn) { EmailSignInSheet().trackScreen("Email Sign-in") }
         .overlay {
             if deleting {
                 ZStack {
                     Color.black.opacity(0.25).ignoresSafeArea()
-                    ProgressView("Deleting…").padding(20).background(.white, in: RoundedRectangle(cornerRadius: 14))
+                    ProgressView("Deleting…").padding(20).background(CX.paper, in: RoundedRectangle(cornerRadius: 14))
                 }
             }
         }
@@ -904,51 +763,11 @@ struct MeView: View {
                 Image(systemName: "chevron.right").font(.system(size: 14, weight: .bold)).foregroundStyle(CX.orange)
             }
             .padding(.horizontal, 26).padding(.vertical, 12)
-            .background(.white, in: Capsule())
-            .overlay(Capsule().stroke(CX.hairline, lineWidth: 1.5))
+            .background(CX.paper, in: Capsule())
+            .overlay(Capsule().stroke(CX.ink, lineWidth: 1.5))
         }.buttonStyle(PressStyle())
     }
 
-    private var trophiesCard: some View {
-        let m = app.masteryCounts
-        return CXCard {
-            VStack(spacing: 14) {
-                HStack {
-                    Text("Specialty Trophies").font(CX.heading(20)).foregroundStyle(CX.navy)
-                    Spacer()
-                    Button { showTrophies = true } label: {
-                        Text("DETAILS ›").font(CX.label(13)).foregroundStyle(CX.teal)
-                    }
-                }
-                HStack(spacing: 12) {
-                    trophyBox("\(m.gold)", "GOLD", CX.gold)
-                    trophyBox("\(m.silver)", "SILVER", CX.teal)
-                    trophyBox("\(m.bronze)", "BRONZE", Color(hex: 0xCD8B5A))
-                }
-            }
-        }
-    }
-
-    private var coinsCard: some View {
-        CXCard {
-            HStack(spacing: 14) {
-                Button { showCoinsInfo = true } label: {
-                    HStack(spacing: 12) {
-                        Image(systemName: "dollarsign.circle.fill").font(.system(size: 40)).foregroundStyle(CX.gold)
-                        VStack(alignment: .leading, spacing: 0) {
-                            Text("\(app.coins)").font(CX.title(26)).foregroundStyle(CX.navy)
-                            Text("Coins").font(CX.body(14)).foregroundStyle(CX.navySoft)
-                        }
-                    }
-                }.buttonStyle(.plain)
-                Spacer()
-                Button { showShop = true } label: {
-                    Text("Shop").font(CX.heading(17)).foregroundStyle(.white)
-                }
-                .buttonStyle(PushButtonStyle(face: CX.orange, lip: CX.orangeDark))
-            }
-        }
-    }
 
     private var settingsList: some View {
         VStack(spacing: 0) {
@@ -964,7 +783,8 @@ struct MeView: View {
                 settingsRow("person.crop.circle.badge.plus", "Sign In / Save Progress", tint: CX.teal, last: true) { showSignIn = true }
             }
         }
-        .background(CX.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .background(CX.card, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(CX.ink.opacity(0.85), lineWidth: 1.5))
     }
 
     private func saveName() {
@@ -980,49 +800,44 @@ struct MeView: View {
         let skill = app.skill
         let p = app.levelProgress
         let frac = min(1.0, Double(p.into) / Double(max(p.needed, 1)))
-        return CXCard {
+        return CXToneCard(tone: .blue) {
             VStack(spacing: 12) {
                 HStack(spacing: 14) {
                     ZStack {
-                        Circle().fill(skill.color.opacity(0.18)).frame(width: 52, height: 52)
+                        Circle().fill(Color.white).frame(width: 52, height: 52)
                         Image(systemName: skill.icon).font(.system(size: 26)).foregroundStyle(skill.color)
                     }
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("LEVEL \(app.level)").font(CX.label(12)).foregroundStyle(CX.navySoft)
-                        Text(skill.name).font(CX.heading(22)).foregroundStyle(CX.navy)
+                        Text("LEVEL \(app.level)").cxKicker(.white.opacity(0.8), size: 11)
+                        Text(skill.name).font(CX.title(24)).foregroundStyle(.white)
                     }
                     Spacer()
-                    Text("\(app.lifetimeXP) XP").font(CX.label(14)).foregroundStyle(CX.teal)
+                    Text("Score \(app.lifetimeXP)").font(CX.label(13)).foregroundStyle(CX.ink)
+                        .padding(.horizontal, 10).padding(.vertical, 5).background(CX.mustard, in: Capsule())
                 }
                 VStack(alignment: .leading, spacing: 5) {
                     GeometryReader { geo in
                         ZStack(alignment: .leading) {
-                            Capsule().fill(Color.black.opacity(0.08))
-                            Capsule().fill(skill.color).frame(width: geo.size.width * frac)
+                            Capsule().fill(Color.white.opacity(0.25))
+                            Capsule().fill(CX.mustard).frame(width: geo.size.width * frac)
                         }
                     }.frame(height: 10)
-                    Text("\(p.into) / \(p.needed) XP to Level \(app.level + 1)")
-                        .font(CX.label(12)).foregroundStyle(CX.orange)
+                    Text("\(p.into) / \(p.needed) score to Level \(app.level + 1)")
+                        .font(CX.label(12)).foregroundStyle(.white.opacity(0.9))
                 }
             }
         }
+        .coachTarget(.levelCard)
     }
 
-    private func trophyBox(_ n: String, _ label: String, _ c: Color) -> some View {
-        VStack(spacing: 6) {
-            Image(systemName: "trophy.fill").font(.system(size: 30)).foregroundStyle(c)
-            Text("\(n) \(label)").font(CX.label(12)).foregroundStyle(CX.navySoft)
-        }
-        .frame(maxWidth: .infinity).padding(.vertical, 14)
-        .background(c.opacity(0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-    }
-    private func statBox(_ e: String, _ n: String, _ label: String) -> some View {
-        CXCard {
+    private func statBox(_ e: String, _ n: String, _ label: String, _ tone: CXTone) -> some View {
+        CXToneCard(tone: tone) {
             VStack(spacing: 4) {
-                Text(e).font(.system(size: 24))
-                Text(n).font(CX.title(22)).foregroundStyle(CX.navy)
+                Text(e).font(.system(size: 22))
+                    .frame(width: 44, height: 44).background(Circle().fill(Color.white))
+                Text(n).font(CX.title(26)).foregroundStyle(tone.text)
                     .lineLimit(1).minimumScaleFactor(0.5)
-                Text(label).font(CX.body(12)).foregroundStyle(CX.navySoft)
+                Text(label.uppercased()).cxKicker(tone.sub, size: 10)
                     .lineLimit(1).minimumScaleFactor(0.7)
             }
             .frame(maxWidth: .infinity)
@@ -1032,13 +847,17 @@ struct MeView: View {
                              last: Bool = false, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 14) {
-                Image(systemName: icon).font(.system(size: 18)).foregroundStyle(CX.orange).frame(width: 26)
-                Text(title).font(CX.body(16)).foregroundStyle(tint)
+                let order = ["Terms of use": 3, "Privacy Policy": 0, "FAQs": 1, "Facing a Problem? Contact Us": 4,
+                             "Give Feedback": 0, "Logout": 3, "Delete Account": 2, "Sign In / Save Progress": 4]
+                let t = CXTone.at(order[title] ?? CXTone.index(for: title))
+                Image(systemName: icon).font(.system(size: 15, weight: .semibold)).foregroundStyle(t.fill == CX.mustard ? CX.ink : .white)
+                    .frame(width: 34, height: 34).background(Circle().fill(t.fill))
+                Text(title).font(CX.body(16)).foregroundStyle(tint == CX.navySoft ? CX.ink : tint)
                 Spacer()
                 Image(systemName: "chevron.right").font(.system(size: 14)).foregroundStyle(CX.hairline)
             }
             .padding(.horizontal, 16).padding(.vertical, 16)
-            .overlay(alignment: .bottom) { if !last { Divider().padding(.leading, 56) } }
+            .overlay(alignment: .bottom) { if !last { Rectangle().fill(CX.hairline).frame(height: 1).padding(.leading, 64) } }
         }.buttonStyle(PressStyle())
     }
 }
@@ -1157,57 +976,3 @@ struct TrophyDetailSheet: View {
     }
 }
 
-// MARK: - "How to Earn Coins" sheet (tap the coins card)
-struct CoinsInfoSheet: View {
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        AppBackground {
-            VStack(spacing: 0) {
-                HStack {
-                    Button { dismiss() } label: {
-                        Image(systemName: "chevron.left").font(.system(size: 20, weight: .bold)).foregroundStyle(CX.navy)
-                    }
-                    Spacer()
-                    Text("How to Earn Coins").font(CX.heading(18)).foregroundStyle(CX.navy)
-                    Spacer()
-                    Image(systemName: "chevron.left").font(.system(size: 20)).foregroundStyle(.clear)
-                }.padding(.horizontal, 18).padding(.vertical, 12)
-
-                ScrollView(showsIndicators: false) {
-                    VStack(spacing: 16) {
-                        section("stethoscope", CX.teal, "Solve Cases", [
-                            ("Diagnosis", "The right diagnosis is worth the most — up to 60% of the reward."),
-                            ("Tests", "Order the high-yield tests, skip the noise — up to 20%."),
-                            ("Treatment", "Choose the appropriate treatments — up to 20%.")
-                        ])
-                        section("dollarsign.circle.fill", CX.gold, "How much", [
-                            ("Earn = score", "Coins added always match the amount shown on the case's result screen."),
-                            ("Better workup", "A flawless solve pays the full reward; guessing pays little or nothing.")
-                        ])
-                    }
-                    .padding(.horizontal, 18).padding(.bottom, 28)
-                }
-            }
-        }
-    }
-
-    private func section(_ icon: String, _ color: Color, _ title: String, _ rows: [(String, String)]) -> some View {
-        CXCard {
-            VStack(alignment: .leading, spacing: 14) {
-                HStack(spacing: 8) {
-                    Image(systemName: icon).font(.system(size: 22)).foregroundStyle(color)
-                    Text(title).font(CX.heading(20)).foregroundStyle(CX.teal)
-                }
-                ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                    HStack(alignment: .top, spacing: 10) {
-                        Image(systemName: "dollarsign.circle.fill").foregroundStyle(CX.gold).font(.system(size: 18))
-                        Text(row.0).font(CX.heading(15)).foregroundStyle(CX.navy)
-                        Text("- " + row.1).font(CX.body(14)).foregroundStyle(CX.navySoft)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-            }.frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
-}

@@ -18,8 +18,8 @@ struct CXButton: View {
                 Text(title)
                 if let icon { Image(systemName: icon) }
             }
-            .font(CX.heading(18))
-            .foregroundStyle(style == .outline ? CX.orange : .white)
+            .font(CX.heading(17))
+            .foregroundStyle(style == .outline ? CX.ink : .white)
         }
         .buttonStyle(PushButtonStyle(face: face, lip: lip, outlined: style == .outline))
         .disabled(!enabled)
@@ -28,15 +28,16 @@ struct CXButton: View {
     }
 
     private var face: Color {
-        switch style { case .orange: return CX.orange; case .teal: return CX.teal; case .outline: return .white }
+        switch style { case .orange: return CX.ink; case .teal: return CX.teal; case .outline: return CX.paper }
     }
     private var lip: Color {
         switch style { case .orange: return CX.orangeDark; case .teal: return CX.tealDark; case .outline: return CX.hairline }
     }
 }
 
-/// The signature Duolingo button: a solid face sitting on a darker "lip"; pressing
-/// pushes the face down to meet the lip with a snappy spring.
+/// The Curion call-to-action: a full-width solid pill. Pressing gives a quick
+/// springy squash plus a settling shadow. (`lip`/`depth`/`corner` are kept for
+/// call-site compatibility.) A legacy orange face renders as solid ink.
 struct PushButtonStyle: ButtonStyle {
     var face: Color
     var lip: Color
@@ -46,23 +47,16 @@ struct PushButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         let pressed = configuration.isPressed
+        let fill = outlined ? CX.paper : CX.ctaFace(face)
         return configuration.label
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 16)
-            .background(
-                RoundedRectangle(cornerRadius: corner, style: .continuous)
-                    .fill(face)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: corner, style: .continuous)
-                            .strokeBorder(outlined ? CX.orange : .clear, lineWidth: 2)
-                    )
-            )
-            .padding(.bottom, pressed ? 0 : depth)
-            .background(
-                RoundedRectangle(cornerRadius: corner, style: .continuous).fill(lip)
-            )
-            .offset(y: pressed ? depth : 0)
-            .animation(.spring(response: 0.15, dampingFraction: 0.72), value: pressed)
+            .padding(.vertical, 17)
+            .background(Capsule(style: .continuous).fill(fill))
+            .overlay(Capsule(style: .continuous).strokeBorder(outlined ? CX.ink : .clear, lineWidth: 1.5))
+            .shadow(color: outlined ? .clear : CX.ink.opacity(pressed ? 0.08 : 0.18),
+                    radius: pressed ? 3 : 10, y: pressed ? 1 : 6)
+            .scaleEffect(pressed ? 0.97 : 1)
+            .animation(.spring(response: 0.22, dampingFraction: 0.62), value: pressed)
     }
 }
 
@@ -87,8 +81,8 @@ struct ConfettiBurst: View {
     @State private var go = false
 
     init(count: Int = 44) {
-        let colors: [Color] = [CX.orange, CX.teal, CX.gold,
-                               Color(hex: 0xF08AB0), Color(hex: 0x9B7BE0), Color(hex: 0x5AA9E6)]
+        let colors: [Color] = [CX.tomato, CX.olive, CX.mustard,
+                               CX.blue, CX.ink, Color(hex: 0xE9B8A6)]
         pieces = (0..<count).map { i in
             Piece(angle: .random(in: 0..<360), dist: .random(in: 70...240),
                   color: colors[i % colors.count], rot: .random(in: 0..<360),
@@ -133,17 +127,18 @@ extension View {
 struct CXCard<Content: View>: View {
     var padding: CGFloat = 18
     var borderColor: Color = CX.hairline
+    var fill: Color = CX.card
     @ViewBuilder var content: Content
     var body: some View {
         content
             .padding(padding)
-            .background(CX.card)
-            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .background(fill)
+            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
                     .stroke(borderColor, lineWidth: 1.5)
             )
-            .shadow(color: CX.navy.opacity(0.05), radius: 10, y: 5)
+            .shadow(color: CX.ink.opacity(0.04), radius: 8, y: 3)
     }
 }
 
@@ -152,7 +147,7 @@ struct CXPill: View {
     var systemImage: String? = nil
     var emoji: String? = nil
     var text: String
-    var fill: Color = .white
+    var fill: Color = CX.paper
     var foreground: Color = CX.navy
     var border: Color = CX.hairline
     var body: some View {
@@ -175,7 +170,7 @@ struct SectionTitle: View {
     var text: String
     var body: some View {
         Text(text)
-            .font(CX.heading(22))
+            .font(CX.title(24))
             .foregroundStyle(CX.navy)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -229,11 +224,10 @@ struct MentorCard: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(CX.tealSoft.opacity(0.45))
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .cxTile(Color(hex: 0xF7E6C4), pattern: .hatch, corner: 18, patternColor: CX.mustard)
         .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .stroke(CX.teal.opacity(0.4), lineWidth: 1.5)
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(CX.mustard.opacity(0.55), lineWidth: 1.5)
         )
     }
 
@@ -248,8 +242,9 @@ struct MentorCard: View {
     private var dots: some View {
         HStack(spacing: 6) {
             ForEach(points.indices, id: \.self) { i in
-                Circle().fill(i == index ? CX.teal : CX.teal.opacity(0.3))
-                    .frame(width: 6, height: 6)
+                Capsule().fill(i == index ? CX.ink : CX.ink.opacity(0.22))
+                    .frame(width: i == index ? 16 : 6, height: 6)
+                    .animation(.spring(duration: 0.3), value: index)
             }
         }
     }
@@ -300,11 +295,10 @@ private struct MentorTeaserCard: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(CX.tealSoft.opacity(0.3))
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .cxTile(Color(hex: 0xFAEFD9), pattern: .dashes, corner: 18, patternColor: CX.mustard)
         .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .stroke(CX.teal.opacity(0.35), lineWidth: 1.5)
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(CX.mustard.opacity(0.5), lineWidth: 1.5)
         )
     }
 }
@@ -319,12 +313,12 @@ private struct ProLockedMentorCard: View {
             }
             VStack(alignment: .leading, spacing: 6) {
                 Text("MENTOR INSIGHT").font(CX.label(11)).foregroundStyle(CX.orange)
-                Text("Dr. Vix's hints are a Cortex Pro feature. Go Pro to unlock them on every case.")
+                Text("Dr. Vix's hints are a Curion Pro feature. Go Pro to unlock them on every case.")
                     .font(CX.body(14)).foregroundStyle(CX.navySoft)
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 6) {
                     Image(systemName: "crown.fill").font(.system(size: 12))
-                    Text("Cortex Pro").font(CX.label(12).weight(.bold))
+                    Text("Curion Pro").font(CX.label(12).weight(.bold))
                 }
                 .foregroundStyle(CX.teal)
             }
@@ -332,11 +326,10 @@ private struct ProLockedMentorCard: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(CX.tealSoft.opacity(0.3))
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .cxTile(CX.paper, pattern: .dots, corner: 18, patternColor: CX.ink)
         .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .stroke(CX.teal.opacity(0.35), style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(CX.ink.opacity(0.35), style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
         )
     }
 }
@@ -349,7 +342,7 @@ struct PageDots: View {
         HStack(spacing: 7) {
             ForEach(0..<count, id: \.self) { i in
                 Capsule()
-                    .fill(i == index ? CX.orange : CX.navy.opacity(0.18))
+                    .fill(i == index ? CX.ink : CX.ink.opacity(0.18))
                     .frame(width: i == index ? 22 : 8, height: 8)
                     .animation(.spring(duration: 0.3), value: index)
             }
@@ -385,7 +378,7 @@ struct TrophyChip: View {
     }
 }
 
-// MARK: - Rich illustrated case card (hero image + skill/difficulty + teaser)
+// MARK: - Rich case card (animated patient + skill/difficulty + teaser)
 struct CaseHeroCard: View {
     let clinicalCase: ClinicalCase
     let skill: SkillRank
@@ -393,19 +386,20 @@ struct CaseHeroCard: View {
     var solved: Bool = false
     var kicker: String? = nil
     var solveTitle: String = "Solve the case"
+    var showTeaser: Bool = true
     var onSolve: () -> Void
 
     var body: some View {
         CXCard(padding: 0) {
             VStack(spacing: 0) {
                 heroImage
-                    .frame(height: 188).frame(maxWidth: .infinity).clipped()
+                    .frame(height: 216).frame(maxWidth: .infinity).clipped()
                     .overlay(alignment: .topLeading) {
                         if let kicker {
-                            Text(kicker).font(CX.label(11)).foregroundStyle(.white)
-                                .padding(.horizontal, 10).padding(.vertical, 5)
-                                .background(.black.opacity(0.45), in: Capsule())
-                                .padding(10)
+                            Text(kicker).cxKicker(CX.cream, size: 10)
+                                .padding(.horizontal, 11).padding(.vertical, 6)
+                                .background(CX.ink, in: Capsule())
+                                .padding(12)
                         }
                     }
                 VStack(spacing: 14) {
@@ -424,12 +418,14 @@ struct CaseHeroCard: View {
                         }
                     }
                     VStack(spacing: 6) {
-                        Text(clinicalCase.specialty).font(CX.heading(18)).foregroundStyle(CX.orange)
+                        Text(clinicalCase.specialty.uppercased()).cxKicker(CX.orange, size: 12)
                             .multilineTextAlignment(.center)
                         Text(clinicalCase.displayTitle).font(CX.title(24)).foregroundStyle(CX.navy)
                             .multilineTextAlignment(.center)
-                        Text(clinicalCase.displayTeaser).font(CX.body(16)).foregroundStyle(CX.navySoft)
-                            .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                        if showTeaser {
+                            Text(clinicalCase.displayTeaser).font(CX.body(16)).foregroundStyle(CX.navySoft)
+                                .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                        }
                     }
                     Button(action: onSolve) {
                         HStack(spacing: 10) {
@@ -446,18 +442,16 @@ struct CaseHeroCard: View {
         }
     }
 
-    @ViewBuilder private var heroImage: some View {
-        let name = clinicalCase.heroImageName
-        if UIImage(named: name) != nil {
-            // Authored image, or a bundled illustration picked per case.
-            Image(name).resizable().scaledToFill()
-        } else if UIImage(named: "case-hero-default") != nil {
-            Image("case-hero-default").resizable().scaledToFill()
-        } else {
-            ZStack {
-                LinearGradient(colors: [CX.teal, CX.orange], startPoint: .topLeading, endPoint: .bottomTrailing)
-                Image(systemName: "cross.case.fill").font(.system(size: 58)).foregroundStyle(.white.opacity(0.9))
-            }
+    /// The case's animated patient character (same cast and framing as the
+    /// Simulator's random-case card) on a mustard hatch tile.
+    private var heroImage: some View {
+        ZStack(alignment: .top) {
+            CXTileBackground(color: CX.mustard, pattern: .hatch, corner: 0)
+            SimAvatarWebView(htmlName: clinicalCase.avatarName, speaking: false)
+                .aspectRatio(1349.0 / 1166.0, contentMode: .fit)
+                .scaleEffect(1.18, anchor: .top)
+                .padding(.top, 8)
+                .allowsHitTesting(false)
         }
     }
 
@@ -469,8 +463,8 @@ struct CaseHeroCard: View {
                 .padding(.horizontal, 10).padding(.vertical, 5)
                 .background(CX.gold.opacity(0.25), in: Capsule())
         } else {
-            let palette: [Color] = [Color(hex: 0x4CC38A), Color(hex: 0xA7E8C3),
-                                    Color(hex: 0xF5D87A), Color(hex: 0xF3A6B0), Color(hex: 0xE86A6A)]
+            let palette: [Color] = [CX.olive, Color(hex: 0xA9B56E),
+                                    CX.mustard, Color(hex: 0xE08A6E), CX.tomato]
             let level = clinicalCase.difficultyLevel
             HStack(spacing: 5) {
                 ForEach(0..<5, id: \.self) { i in

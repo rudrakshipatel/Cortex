@@ -1,0 +1,40 @@
+{
+ "src": "vix-wave.png",
+ "out_prefix": "wave",
+ "joints": [
+  [
+   424,
+   548
+  ],
+  [
+   356,
+   482
+  ],
+  [
+   300,
+   416
+  ],
+  [
+   214,
+   320
+  ]
+ ],
+ "segments": [
+  {
+   "name": "armUpper",
+   "r": 86
+  },
+  {
+   "name": "armFore",
+   "r": 80
+  },
+  {
+   "name": "armPaw",
+   "r": 100,
+   "tipextend": 34
+  }
+ ],
+ "shoulder_overlap": 30,
+ "seam_overlap": 44,
+ "feather": 2.4
+}

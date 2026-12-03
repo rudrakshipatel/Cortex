@@ -62,8 +62,8 @@ extension Seed {
     static let leagueSafeReward = 500
 
     private static let leagueTints: [Color] = [
-        CX.orange, CX.teal, Color(hex: 0x5AA9E6), Color(hex: 0xF08AB0),
-        Color(hex: 0x9B7BE0), Color(hex: 0xE0A23C), Color(hex: 0x59B36B),
+        CX.orange, CX.teal, CX.blue, CX.mustard,
+        Color(hex: 0x7A4E7E), Color(hex: 0x4F8E8B), CX.ink,
     ]
 
     /// A stable avatar colour derived from a player's id (FNV-1a hash).

@@ -1,0 +1,157 @@
+{
+ "src": "vix-confetti.png",
+ "size": [
+  1254,
+  1254
+ ],
+ "body": "celebrate_body.png",
+ "layers": [
+  {
+   "name": "cannon",
+   "file": "celebrate_cannon.png",
+   "z": 15,
+   "crop": [
+    203,
+    455,
+    405,
+    762
+   ],
+   "w": 202,
+   "h": 307,
+   "pivot": [
+    338.0,
+    695.0
+   ],
+   "tip": [
+    290.0,
+    600.0
+   ]
+  },
+  {
+   "name": "armCanA",
+   "file": "celebrate_armCanA.png",
+   "z": 20,
+   "crop": [
+    365,
+    560,
+    540,
+    770
+   ],
+   "w": 175,
+   "h": 210,
+   "pivot": [
+    480.0,
+    655.0
+   ],
+   "tip": [
+    412.0,
+    678.0
+   ]
+  },
+  {
+   "name": "armCelA",
+   "file": "celebrate_armCelA.png",
+   "z": 20,
+   "crop": [
+    691,
+    507,
+    937,
+    744
+   ],
+   "w": 246,
+   "h": 237,
+   "pivot": [
+    762.0,
+    652.0
+   ],
+   "tip": [
+    852.0,
+    600.0
+   ]
+  },
+  {
+   "name": "armCanF",
+   "file": "celebrate_armCanF.png",
+   "z": 30,
+   "crop": [
+    256,
+    602,
+    474,
+    769
+   ],
+   "w": 218,
+   "h": 167,
+   "pivot": [
+    412.0,
+    678.0
+   ],
+   "tip": [
+    338.0,
+    695.0
+   ]
+  },
+  {
+   "name": "armCelF",
+   "file": "celebrate_armCelF.png",
+   "z": 30,
+   "crop": [
+    780,
+    473,
+    981,
+    691
+   ],
+   "w": 201,
+   "h": 218,
+   "pivot": [
+    852.0,
+    600.0
+   ],
+   "tip": [
+    906.0,
+    556.0
+   ]
+  },
+  {
+   "name": "armCanP",
+   "file": "celebrate_armCanP.png",
+   "z": 40,
+   "crop": [
+    260,
+    613,
+    436,
+    801
+   ],
+   "w": 176,
+   "h": 188,
+   "pivot": [
+    338.0,
+    695.0
+   ],
+   "tip": [
+    362.0,
+    722.0
+   ]
+  },
+  {
+   "name": "armCelP",
+   "file": "celebrate_armCelP.png",
+   "z": 50,
+   "crop": [
+    817,
+    388,
+    1072,
+    649
+   ],
+   "w": 255,
+   "h": 261,
+   "pivot": [
+    906.0,
+    556.0
+   ],
+   "tip": [
+    986.0,
+    478.0
+   ]
+  }
+ ]
+}

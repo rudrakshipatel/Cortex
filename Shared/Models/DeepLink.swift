@@ -4,7 +4,7 @@ import Foundation
 ///
 /// A shared case link is a **Universal Link** on the marketing site:
 ///
-///     https://www.cortexcases.com/case/<server-case-id>[?s=emergency]
+///     https://www.cortexcases.com/case/<server-case-id>
 ///
 /// If Cortex is installed, iOS hands the URL straight to the app and we open
 /// that case (see the `associated-domains` entitlement, plus the

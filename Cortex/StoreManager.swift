@@ -8,8 +8,29 @@ struct ProPlan: Identifiable {
     let priceString: String   // e.g. "$4.99"
     let periodLabel: String   // e.g. "$4.99 / month"
     let isAnnual: Bool
-    let trialLabel: String?   // e.g. "7-day free trial" if this plan has an intro offer
+    /// For an annual plan, the per-month equivalent of the yearly price (e.g.
+    /// "$20.00"), localized in the product's currency. nil for non-annual plans.
+    let monthlyEquivalentString: String?
+    // e.g. "7-day free trial" if this plan advertises an intro offer AND this
+    // user is still eligible for it. Cleared once eligibility is checked and the
+    // user has already used their trial (see StoreManager.applyTrialEligibility).
+    var trialLabel: String?
     let package: Package      // underlying RevenueCat package for purchase
+}
+
+/// An AI-credit top-up pack (consumable in-app purchase).
+struct CreditPack: Identifiable {
+    let id: String            // App Store product id
+    let credits: Int
+    let fallbackPrice: String // shown until the store price loads
+    var priceString: String?  // localized store price, once loaded
+    var product: StoreProduct?
+
+    static let all: [CreditPack] = [
+        CreditPack(id: "com.docriddles.cortex.credits50",  credits: 50,  fallbackPrice: "$10"),
+        CreditPack(id: "com.docriddles.cortex.credits100", credits: 100, fallbackPrice: "$20"),
+        CreditPack(id: "com.docriddles.cortex.credits200", credits: 200, fallbackPrice: "$35"),
+    ]
 }
 
 /// Subscription manager backed by **RevenueCat**. Loads the current offering's
@@ -29,6 +50,8 @@ final class StoreManager: ObservableObject {
     @Published private(set) var proExpiration: Date?
     @Published private(set) var purchasingID: String?
     @Published private(set) var loadFailed = false
+    /// AI credit top-up packs; `product` is nil until loaded from the store.
+    @Published private(set) var creditPacks: [CreditPack] = CreditPack.all
 
     private static var didConfigure = false
 
@@ -38,6 +61,7 @@ final class StoreManager: ObservableObject {
         Task {
             await refreshEntitlement()
             await loadOfferings()
+            await loadCreditPacks()
         }
     }
 
@@ -55,15 +79,69 @@ final class StoreManager: ObservableObject {
         guard RevenueCatConfig.isConfigured else { loadFailed = true; return }
         do {
             let offerings = try await Purchases.shared.offerings()
-            let packages = offerings.current?.availablePackages ?? []
+            // Subscriptions only — the one-time Lifetime plan is hidden (matches Android).
+            let packages = (offerings.current?.availablePackages ?? [])
+                .filter { $0.packageType != .lifetime }
             plans = packages
                 .map { ProPlan(package: $0) }
                 .sorted { $0.package.storeProduct.price < $1.package.storeProduct.price }
             loadFailed = plans.isEmpty
+            await applyTrialEligibility()
         } catch {
             plans = []
             loadFailed = true
         }
+    }
+
+    /// A "free trial" line must only show to users who can actually get it —
+    /// intro offers are once per subscription group, so someone who already used
+    /// a trial is charged immediately. RevenueCat resolves real eligibility with
+    /// the store; we hide the label wherever the user is ineligible. (`.unknown`,
+    /// e.g. in some sandbox states, is left visible rather than wrongly hidden.)
+    private func applyTrialEligibility() async {
+        let ids = plans.filter { $0.trialLabel != nil }
+            .map { $0.package.storeProduct.productIdentifier }
+        guard !ids.isEmpty else { return }
+        let eligibility = await Purchases.shared.checkTrialOrIntroDiscountEligibility(productIdentifiers: ids)
+        plans = plans.map { plan in
+            var p = plan
+            if eligibility[plan.package.storeProduct.productIdentifier]?.status == .ineligible {
+                p.trialLabel = nil
+            }
+            return p
+        }
+    }
+
+    /// Load the consumable top-up products by id (they live outside the Pro offering).
+    func loadCreditPacks() async {
+        guard RevenueCatConfig.isConfigured else { return }
+        let products = await Purchases.shared.products(CreditPack.all.map(\.id))
+        let byId = Dictionary(products.map { ($0.productIdentifier, $0) }, uniquingKeysWith: { a, _ in a })
+        creditPacks = CreditPack.all.map { pack in
+            var p = pack
+            p.product = byId[pack.id]
+            p.priceString = byId[pack.id]?.localizedPriceString
+            return p
+        }
+    }
+
+    /// Buy a top-up pack. The RevenueCat webhook adds the credits server-side;
+    /// this then polls the balance until they land (a few seconds at most).
+    @discardableResult
+    func purchase(_ pack: CreditPack) async throws -> PurchaseOutcome {
+        guard RevenueCatConfig.isConfigured, let product = pack.product else { return .cancelled }
+        purchasingID = pack.id
+        defer { purchasingID = nil }
+        let before = SupabaseService.shared.credits?.total ?? 0
+        let result = try await Purchases.shared.purchase(product: product)
+        if result.userCancelled { return .cancelled }
+        apply(result.customerInfo)
+        for delay in [1.0, 2.0, 3.0, 5.0, 8.0] {
+            try? await Task.sleep(for: .seconds(delay))
+            await SupabaseService.shared.refreshCredits()
+            if (SupabaseService.shared.credits?.total ?? 0) > before { break }
+        }
+        return .success
     }
 
     // MARK: Purchase / restore
@@ -92,6 +170,25 @@ final class StoreManager: ObservableObject {
         guard RevenueCatConfig.isConfigured else { return }
         if let info = try? await Purchases.shared.customerInfo() {
             apply(info)
+        }
+    }
+
+    /// Tie the RevenueCat identity to the signed-in Supabase user, so purchases
+    /// carry the Supabase uid as their App User ID. The RevenueCat webhook only
+    /// writes server-side Pro state for events whose `app_user_id` is a Supabase
+    /// uuid, so without this iOS purchases stay anonymous and never reach the
+    /// `subscribers` table. Pass the uid on sign-in, or nil on sign-out.
+    func identify(_ appUserID: String?) async {
+        guard RevenueCatConfig.isConfigured, Self.didConfigure else { return }
+        do {
+            if let id = appUserID, !id.isEmpty {
+                let (info, _) = try await Purchases.shared.logIn(id)
+                apply(info)
+            } else if !Purchases.shared.isAnonymous {
+                apply(try await Purchases.shared.logOut())
+            }
+        } catch {
+            // Non-fatal: the entitlement still refreshes via customerInfoStream.
         }
     }
 
@@ -130,6 +227,13 @@ private extension ProPlan {
         self.title = product.localizedTitle.isEmpty ? package.identifier.capitalized : product.localizedTitle
         self.priceString = product.localizedPriceString
         self.isAnnual = package.packageType == .annual
+        // Per-month equivalent of the annual price (for "$20/mo, billed yearly").
+        if self.isAnnual {
+            let perMonth = product.pricePerMonth ?? NSDecimalNumber(decimal: product.price / 12)
+            self.monthlyEquivalentString = product.priceFormatter?.string(from: perMonth)
+        } else {
+            self.monthlyEquivalentString = nil
+        }
         if let period = product.subscriptionPeriod {
             let unit: String
             switch period.unit {
@@ -143,19 +247,21 @@ private extension ProPlan {
         } else {
             self.periodLabel = product.localizedPriceString
         }
-        // Free-trial intro offer, if eligible.
+        // Free-trial intro offer, if eligible. Weeks are rendered as days so a
+        // 1-week trial reads "7-day free trial" and pairs cleanly with "3-day".
         if let intro = product.introductoryDiscount, intro.paymentMode == .freeTrial {
             let p = intro.subscriptionPeriod
+            let count: Int
             let unit: String
             switch p.unit {
-            case .day:   unit = p.value == 1 ? "day" : "day"
-            case .week:  unit = "week"
-            case .month: unit = p.value == 1 ? "month" : "month"
-            case .year:  unit = "year"
-            @unknown default: unit = "day"
+            case .day:   count = p.value;     unit = "day"
+            case .week:  count = p.value * 7; unit = "day"
+            case .month: count = p.value;     unit = "month"
+            case .year:  count = p.value;     unit = "year"
+            @unknown default: count = p.value; unit = "day"
             }
-            // e.g. "7-day free trial" / "1-week free trial"
-            self.trialLabel = "\(p.value)-\(unit) free trial"
+            // e.g. "3-day free trial" / "7-day free trial" / "1-month free trial"
+            self.trialLabel = "\(count)-\(unit) free trial"
         } else {
             self.trialLabel = nil
         }

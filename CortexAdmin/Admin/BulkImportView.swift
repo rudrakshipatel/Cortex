@@ -33,7 +33,7 @@ struct BulkImportView: View {
             } header: {
                 Text("Paste JSON")
             } footer: {
-                Text("A JSON object with \"clinical\", \"daily\" (each with a \"date\") and/or \"emergencies\" (each with a \"sendAt\") arrays. Each case uses \"presentation\", \"history\" and \"examination\" sections (Chief Complaint → History → Physical Examination), and an optional \"mentorInsight\" object (reasoning, differentials, testRationale, treatmentSequencing, and \"pearls\": an array of {title, body} — one button each). A test may carry an \"imageURL\" — a public link shown on its result card (attach one from the case editor to upload it). Each test, treatment and diagnosis takes an optional \"rationale\" — the note shown when its button is tapped on the answer screen — and an optional \"tag\" heading it (e.g. \"COPD/Emphysema Distractor\"). IDs are generated automatically.")
+                Text("A JSON object with \"clinical\" and/or \"daily\" (each with a \"date\") arrays. Each case uses \"presentation\", \"history\" and \"examination\" sections (Chief Complaint → History → Physical Examination), and an optional \"mentorInsight\" object (reasoning, differentials, testRationale, treatmentSequencing, and \"pearls\": an array of {title, body} — one button each). A test may carry an \"imageURL\" — a public link shown on its result card (attach one from the case editor to upload it). Each test, treatment and diagnosis takes an optional \"rationale\" — the note shown when its button is tapped on the answer screen — and an optional \"tag\" heading it (e.g. \"COPD/Emphysema Distractor\"). IDs are generated automatically.")
             }
 
             Section {
@@ -81,7 +81,6 @@ struct BulkImportView: View {
             Section("Format reference — tap to copy") {
                 templateRow("Clinical case", JSONTemplates.clinical)
                 templateRow("Daily case", JSONTemplates.daily)
-                templateRow("Emergency case", JSONTemplates.emergency)
             }
         }
         .navigationTitle("Bulk Import")
@@ -211,8 +210,7 @@ enum JSONTemplates {
     """
 
     // Daily is written exactly like a clinical case — the case's own fields at
-    // the top level — plus "date", the day it appears. Emergency still wraps the
-    // case under "case" and adds "sendAt" (when it goes live; stays 3 hours).
+    // the top level — plus "date", the day it appears.
     static let daily = """
     {
       "daily": [
@@ -257,52 +255,4 @@ enum JSONTemplates {
       ]
     }
     """  // "date" is the GMT calendar day (YYYY-MM-DD); omit to use today.
-
-    static let emergency = """
-    {
-      "emergencies": [
-        {
-          "sendAt": "2026-06-22T20:00:00Z",
-          "case": {
-            "specialty": "Acute Care & Surgery",
-            "patientName": "Khalil",
-            "gender": "Male",
-            "age": "24 Y",
-            "chiefComplaint": "Found unresponsive at home, rapid breathing",
-            "presentation": { "bullets": ["24M found unresponsive", "Rapid breathing"],
-              "mentor": "Reduced consciousness with abnormal breathing — act fast." },
-            "history": { "bullets": ["Friends report recreational drug use", "No trauma"],
-              "mentor": "History of drug use raises overdose suspicion." },
-            "examination": { "bullets": ["GCS 9", "RR 30", "Pinpoint pupils"],
-              "mentor": "Pinpoint pupils with low GCS suggests opioid toxicity." },
-            "tests": [
-              { "category": "Bedside", "name": "Capillary glucose", "result": "Normal",
-                "helpful": true, "mentor": "Rules out hypoglycaemia." }
-            ],
-            "diagnosisQuestion": "Most likely cause?",
-            "diagnoses": [
-              { "name": "Opioid overdose", "correct": true },
-              { "name": "Stroke", "correct": false }
-            ],
-            "treatments": [
-              { "category": "Antidote", "name": "Naloxone", "appropriate": true },
-              { "category": "Other", "name": "Observe only", "appropriate": false }
-            ],
-            "outcomeTitle": "Life saved!",
-            "outcomeBody": "Naloxone reverses opioid-induced respiratory depression.",
-            "xpReward": 30,
-            "mentorInsight": {
-              "reasoning": "Core clinical insights — how the diagnosis was reached.",
-              "differentials": "Why the other diagnoses didn't fit.",
-              "testRationale": "Why these tests were the right ones to order.",
-              "treatmentSequencing": "Treatment priorities and the order to start them.",
-              "pearls": [
-                { "title": "Pearl title (the button)", "body": "The note it opens." }
-              ]
-            }
-          }
-        }
-      ]
-    }
-    """  // "sendAt" is ISO-8601 UTC; omit to go live now. Emergencies stay for 3 hours.
 }

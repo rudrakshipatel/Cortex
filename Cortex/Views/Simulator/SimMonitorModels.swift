@@ -1,0 +1,118 @@
+import Foundation
+
+// Client models for the immersive Simulator "monitor" (the persistent vitals
+// strip + the CHART sheet). Parsed from the `monitor` object the Orchestrator
+// attaches to every turn response. Observable clinical data only.
+
+struct SimVitals {
+    var hr: Int?
+    var sbp: Int?
+    var dbp: Int?
+    var rr: Int?
+    var spo2: Int?
+    var tempC: Double?
+    // Extra scoring / measurements shown in the live monitor (when the case has them).
+    var gcs: Int?
+    var bmi: Double?
+    var painScore: Int?
+
+    init(_ d: [String: Any]) {
+        hr = SimVitals.int(d["hr"])
+        sbp = SimVitals.int(d["sbp"])
+        dbp = SimVitals.int(d["dbp"])
+        rr = SimVitals.int(d["rr"])
+        spo2 = SimVitals.int(d["spo2"])
+        if let t = d["tempC"] as? Double { tempC = t }
+        else if let t = d["tempC"] as? NSNumber { tempC = t.doubleValue }
+        gcs = SimVitals.int(d["gcs"])
+        painScore = SimVitals.int(d["painScore"])
+        if let b = d["bmi"] as? Double { bmi = b }
+        else if let b = d["bmi"] as? NSNumber { bmi = b.doubleValue }
+    }
+
+    var bp: String? { (sbp != nil && dbp != nil) ? "\(sbp!)/\(dbp!)" : nil }
+
+    fileprivate static func int(_ v: Any?) -> Int? {
+        if let i = v as? Int { return i }
+        if let n = v as? NSNumber { return n.intValue }
+        if let d = v as? Double { return Int(d) }
+        return nil
+    }
+}
+
+struct SimMonitorRow: Identifiable {
+    let id = UUID()
+    let name: String
+    let value: String
+    let abnormal: Bool
+    let critical: Bool
+    let pending: Bool
+    var etaMin: Int? = nil
+    /// Investigation Result Engine extras (nil for exam rows / authored results).
+    var category: String? = nil
+    var imageRequired: Bool = false
+    var imagePrompt: String? = nil
+}
+
+struct SimTimelineEntry: Identifiable {
+    let id = UUID()
+    let title: String
+    let detail: String
+}
+
+struct SimMonitor {
+    var patientName: String
+    var chiefComplaint: String
+    var vitals: SimVitals
+    var timeElapsedMin: Int
+    var status: String
+    var examFindings: [SimMonitorRow]
+    var investigations: [SimMonitorRow]
+    var differentials: [String]
+    var medications: [String]
+    var timeline: [SimTimelineEntry]
+    var latestPatientLine: String?
+    /// The full doctor/patient conversation so far, rebuilt server-side from the
+    /// event log — used to restore the transcript when resuming a left-off case.
+    var conversation: [SimTranscriptLine]
+    /// 0–100 — the patient's current confidence/trust in the doctor.
+    var patientConfidence: Int?
+
+    init?(_ d: [String: Any]?) {
+        guard let d else { return nil }
+        patientConfidence = SimVitals.int(d["patientConfidence"])
+        patientName = d["patientName"] as? String ?? ""
+        chiefComplaint = d["chiefComplaint"] as? String ?? ""
+        vitals = SimVitals(d["vitals"] as? [String: Any] ?? [:])
+        timeElapsedMin = (d["timeElapsedMin"] as? Int) ?? 0
+        status = d["status"] as? String ?? ""
+        examFindings = (d["examFindings"] as? [[String: Any]] ?? []).map {
+            SimMonitorRow(name: $0["system"] as? String ?? "",
+                          value: $0["finding"] as? String ?? "",
+                          abnormal: $0["abnormal"] as? Bool ?? false, critical: false, pending: false)
+        }
+        investigations = (d["investigations"] as? [[String: Any]] ?? []).map {
+            SimMonitorRow(name: $0["name"] as? String ?? "",
+                          value: $0["result"] as? String ?? "",
+                          abnormal: $0["abnormal"] as? Bool ?? false,
+                          critical: $0["critical"] as? Bool ?? false,
+                          pending: $0["pending"] as? Bool ?? false,
+                          etaMin: SimVitals.int($0["etaMin"]),
+                          category: $0["category"] as? String,
+                          imageRequired: $0["imageRequired"] as? Bool ?? false,
+                          imagePrompt: $0["imageGenerationPrompt"] as? String)
+        }
+        differentials = d["differentials"] as? [String] ?? []
+        medications = d["medications"] as? [String] ?? []
+        timeline = (d["timeline"] as? [[String: Any]] ?? []).map {
+            SimTimelineEntry(title: $0["title"] as? String ?? "", detail: $0["detail"] as? String ?? "")
+        }
+        latestPatientLine = d["latestPatientLine"] as? String
+        conversation = (d["conversation"] as? [[String: Any]] ?? []).compactMap { row in
+            let text = (row["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { return nil }
+            let speaker: SimTranscriptLine.Speaker = (row["speaker"] as? String == "doctor") ? .doctor : .patient
+            return SimTranscriptLine(speaker: speaker, text: text)
+        }
+    }
+}

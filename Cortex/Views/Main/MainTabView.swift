@@ -4,56 +4,98 @@ import StoreKit
 struct MainTabView: View {
     @EnvironmentObject var app: AppState
     @EnvironmentObject var store: ContentStore
-    @EnvironmentObject var notif: NotificationManager
     @State private var tab = 0
-    /// The case shown over the tabs — opened by an emergency notification or by
-    /// a shared "challenge" link. Both share one cover: see the note below.
-    @State private var presentedCase: ClinicalCase?
+    /// Tabs visited at least once are kept alive (hidden) so their state (and the
+    /// per-tab stores) survive switching — mirroring the old `TabView` behaviour,
+    /// while letting the guided tour drive navigation and highlight tab items.
+    @State private var visited: Set<Int> = [0]
+    /// The SINGLE case cover shown over the tabs — used by shared "challenge"
+    /// links. There must be only one: multiple `.fullScreenCover`s in the
+    /// hierarchy fight and swallow each other.
+    @StateObject private var presenter = CasePresenter()
+    /// The custom Cortex-branded guided tour (see CoachTour.swift).
+    @StateObject private var coach = CoachTour()
     @State private var linkFailed = false
+    /// The Simulator's data, shared by the Home and Simulator tabs.
+    @StateObject private var simStore = SimulatorStore()
+    /// Set by Home's "See My Patient" — the Simulator tab opens that case.
+    @State private var simDeepLink: SimCase?
+    /// True while the visible tab shows a page that asks for the full screen
+    /// (e.g. a case's detail page with its Start button at the bottom).
+    @State private var hideTabBar = false
+
+    @ViewBuilder private func tabContent<V: View>(_ i: Int, _ view: V) -> some View {
+        if tab == i || visited.contains(i) {
+            view
+                .opacity(tab == i ? 1 : 0)
+                .allowsHitTesting(tab == i)
+                .zIndex(tab == i ? 1 : 0)
+                // Only the visible tab may hide the bar.
+                .transformPreference(HideTabBarKey.self) { if tab != i { $0 = false } }
+        }
+    }
+
+    /// Home → "See My Patient": switch to the Simulator tab, then push the case's
+    /// existing detail page there (after the tab has appeared).
+    private func openPatient(_ c: SimCase) {
+        visited.insert(1)
+        withAnimation(.spring(response: 0.38, dampingFraction: 0.78)) { tab = 1 }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { simDeepLink = c }
+    }
 
     var body: some View {
-        TabView(selection: $tab) {
-            HomeView().tag(0)
-                .tabItem { Label("Home", systemImage: "house.fill") }
-            PracticeView().tag(1)
-                .tabItem { Label("Practice", systemImage: "stethoscope") }
-            LeaguesView().tag(2)
-                .tabItem { Label("League", systemImage: "rosette") }
-            MeView().tag(3)
-                .tabItem { Label("Me", systemImage: "pawprint.fill") }
+        // Explicitly observe the tour so the overlay re-renders when it activates
+        // or advances — reads only inside modifier closures aren't tracked reliably.
+        let _ = (coach.isActive, coach.index)
+        return ZStack {
+            tabContent(0, HomeDashboardView(store: simStore, onSeePatient: openPatient).trackScreen("Home"))
+            tabContent(1, SimulatorView(store: simStore, coach: coach, deepLink: $simDeepLink).trackScreen("Simulator"))
+            tabContent(2, PracticeView(coach: coach).trackScreen("Practice"))
+            tabContent(3, MCQView().trackScreen("MCQ"))
+            tabContent(4, MeView().trackScreen("Me"))
         }
-        .tint(CX.orange)
-        // Open the emergency case when its notification is tapped. Local-first;
-        // falls back to fetching it from Supabase (server-broadcast emergencies).
-        .onChange(of: notif.openEmergencyID) { _, id in
-            guard let id else { return }
-            if let ec = store.emergency(id: id) {
-                presentedCase = ec.clinicalCase
-                notif.openEmergencyID = nil
-            } else {
-                Task {
-                    presentedCase = await SupabaseService.shared.fetchEmergencyCase(id: id)
-                    notif.openEmergencyID = nil
-                }
+        // Custom tab bar replaces the native TabView bar so each tab item is a
+        // precise, anchorable spotlight target for the tour.
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if !hideTabBar || coach.isActive {
+                CortexTabBar(selection: $tab, enabled: !coach.isActive)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
             }
+        }
+        .onPreferenceChange(HideTabBarKey.self) { v in
+            withAnimation(.easeInOut(duration: 0.25)) { hideTabBar = v }
+        }
+        // The spotlight overlay sits above the tab content AND the bar.
+        .coachTourHost(coach)
+        .tint(CX.ink)
+        .onChange(of: tab) { _, t in visited.insert(t) }
+        // The tour drives navigation: switch tab before the next spotlight shows.
+        .onChange(of: coach.index) { _, _ in
+            if coach.isActive { withAnimation(.easeInOut(duration: 0.3)) { tab = coach.desiredTab; visited.insert(coach.desiredTab) } }
+        }
+        .onChange(of: coach.isActive) { _, active in
+            if active { withAnimation(.easeInOut(duration: 0.3)) { tab = coach.desiredTab; visited.insert(coach.desiredTab) } }
+            // Onboarding done → land on the Simulator (sim-case) main page.
+            else { withAnimation(.easeInOut(duration: 0.3)) { tab = 1; visited.insert(1) } }
+        }
+        // Start the tour once per signed-in user, after first layout settles.
+        .onAppear {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { _ = coach.startIfNeeded() }
         }
         // A case link a friend shared. Open it from what's already downloaded;
         // if this device hasn't got that case yet, pull the content feed once
         // and try again (a brand-new install lands here before its first sync).
         .onChange(of: app.pendingLink) { _, link in
-            guard case .caseInvite(let source, let id)? = link else { return }
+            guard case .caseInvite(_, let id)? = link else { return }
             if let c = store.clinicalCase(serverId: id) {
-                presentedCase = c
+                presenter.present(c, onDismiss: { app.surfaceQueuedSetback() })
                 app.pendingLink = nil
             } else {
                 Task {
-                    if source == "emergency", let uuid = UUID(uuidString: id) {
-                        presentedCase = await SupabaseService.shared.fetchEmergencyCase(id: uuid)
-                    } else {
-                        await SupabaseService.shared.syncContent(into: store)
-                        presentedCase = store.clinicalCase(serverId: id)
-                    }
-                    if presentedCase == nil { linkFailed = true }
+                    await SupabaseService.shared.syncContent(into: store)
+                    if let c = store.clinicalCase(serverId: id) {
+                        presenter.present(c, onDismiss: { app.surfaceQueuedSetback() })
+                    } else { linkFailed = true }
                     app.pendingLink = nil
                 }
             }
@@ -62,8 +104,8 @@ struct MainTabView: View {
         // modifiers on the same view makes SwiftUI honour only one of them, and
         // the conflict also swallows presentations attempted by the tabs inside
         // (it stopped Home's "Solve daily case" from opening anything).
-        .fullScreenCover(item: $presentedCase) { c in
-            CaseFlow(clinicalCase: c)
+        .fullScreenCover(item: $presenter.request, onDismiss: { presenter.didDismiss() }) { req in
+            CaseFlow(clinicalCase: req.clinicalCase, consumesLife: req.consumesLife, onFinish: req.onFinish)
         }
         .alert("Case unavailable", isPresented: $linkFailed) {
             Button("OK") {}
@@ -72,83 +114,79 @@ struct MainTabView: View {
         }
         // Commiserate after a setback (lost streak / league demotion). Shown once;
         // queued behind any case cover so it appears when the player is back here.
-        .sheet(item: $app.pendingSetback) { SetbackSheet(info: $0) }
+        .sheet(item: $app.pendingSetback) { SetbackSheet(info: $0).trackScreen("Setback") }
+        // One-time Pro paywall, shown right after the user solves their first case
+        // (any practice or simulator case). The case cover has closed by now, so
+        // this presents cleanly on the tabs.
+        .fullScreenCover(isPresented: $app.showFirstCasePaywall) {
+            AppBackground { ProPaywallScreen(onDone: { app.showFirstCasePaywall = false }) }
+                .trackScreen("First Case Paywall")
+        }
     }
 }
 
-// MARK: - Shared top bar (Energy / Coins / Streak / GO PRO)
+/// A pushed page sets this (via `.hidesCortexTabBar()`) to hide the bottom tab
+/// bar while it's on screen; it comes back when the page is popped.
+struct HideTabBarKey: PreferenceKey {
+    static let defaultValue = false
+    static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
+}
+
+extension View {
+    func hidesCortexTabBar() -> some View { preference(key: HideTabBarKey.self, value: true) }
+}
+
+/// Drives the single case cover over the tabs. Any tab (or a notification / link)
+/// asks it to present a case, passing the per-case behaviour — whether it costs
+/// energy, what to do when the case finishes, and what to run once the cover is
+/// gone. Keeping ONE cover avoids the multi-`fullScreenCover` conflict that used
+/// to swallow Home's "Solve daily case".
+@MainActor
+final class CasePresenter: ObservableObject {
+    struct Request: Identifiable {
+        let id = UUID()
+        let clinicalCase: ClinicalCase
+        var consumesLife: Bool = false
+        var onFinish: (Bool) -> Void = { _ in }
+    }
+    @Published var request: Request?
+    private var pendingDismiss: (() -> Void)?
+
+    func present(_ c: ClinicalCase, consumesLife: Bool = false,
+                 onFinish: @escaping (Bool) -> Void = { _ in },
+                 onDismiss: @escaping () -> Void = {}) {
+        pendingDismiss = onDismiss
+        request = Request(clinicalCase: c, consumesLife: consumesLife, onFinish: onFinish)
+    }
+
+    /// Called by the cover's `onDismiss`; runs the presenting caller's cleanup.
+    func didDismiss() { let d = pendingDismiss; pendingDismiss = nil; d?() }
+}
+
+// MARK: - Shared top bar (GO PRO)
 struct TopBar: View {
     @EnvironmentObject var app: AppState
     @State private var showPro = false
-    @State private var showStreak = false
-    @State private var showShop = false
-    /// Ticks energy regeneration while the app is open.
-    private let energyTimer = Timer.publish(every: 60, on: .main, in: .common).autoconnect()
     var body: some View {
         HStack(spacing: 10) {
-            EnergyBar(value: app.life, max: AppState.maxLife, showsLabel: false)
-            Button { showShop = true } label: {
-                resource("dollarsign.circle.fill", "\(app.coins)", CX.gold)
-            }
+            // AI credit balance (top-left), styled exactly like the PRO tile.
+            CreditsTile()
             Spacer(minLength: 8)
-            Button { showStreak = true } label: {
-                resource("flame.fill", "\(app.streak)", .orange)
-            }
-            // Subscribers get a gold "PRO" badge instead of the teal upsell; still
-            // tappable — it opens the sheet to manage the subscription.
+            // Subscribers see an ink "PRO" badge with white text; everyone else the
+            // ink "GO PRO" upsell. Both open the sheet (subscribe / manage).
             Button { showPro = true } label: {
-                Text(app.isPro ? "PRO" : "GO PRO").font(CX.label(14)).foregroundStyle(.white)
+                Text(app.isPro ? "PRO" : "GO PRO").font(CX.label(14)).kerning(0.8)
+                    .foregroundStyle(app.isPro ? Color.white : CX.cream)
                     .padding(.horizontal, 14).padding(.vertical, 9)
-                    .background(app.isPro ? CX.goldButton : CX.tealButton, in: Capsule())
+                    .background(CX.ink, in: Capsule())
             }
+            .coachTarget(.goPro)
         }
         .padding(.horizontal, 16).padding(.vertical, 10)
         .sheet(isPresented: $showPro) { GoProSheet() }
-        .sheet(isPresented: $showStreak) { StreakView() }
-        .sheet(isPresented: $showShop) { CortexShop() }
         .onAppear { app.refreshForNewDay() }
-        .onReceive(energyTimer) { _ in app.regenerateEnergy() }
     }
 
-    private func resource(_ icon: String, _ value: String, _ color: Color) -> some View {
-        HStack(spacing: 5) {
-            Image(systemName: icon).foregroundStyle(color)
-            Text(value).font(CX.label(14)).foregroundStyle(CX.navy)
-                .lineLimit(1).fixedSize(horizontal: true, vertical: false)
-        }
-        .padding(.horizontal, 11).padding(.vertical, 8)
-        .background(.white, in: Capsule())
-        .overlay(Capsule().stroke(CX.hairline, lineWidth: 1.5))
-    }
-}
-
-// MARK: - Energy bar (replaces the old "lives" counter)
-struct EnergyBar: View {
-    /// Energy is fractional (Pro cases cost 8.5); the bar shows it rounded.
-    let value: Double
-    let max: Double
-    /// Optional explicit bar width; nil = compact (top bar).
-    var width: CGFloat = 54
-    var showsLabel = true
-
-    private var frac: Double { Swift.min(1, Swift.max(0, value / Swift.max(max, 1))) }
-    private var fill: Color { frac > 0.5 ? .green : (frac > 0.2 ? CX.orange : .red) }
-
-    var body: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "bolt.fill").font(.system(size: 12)).foregroundStyle(fill)
-            ZStack(alignment: .leading) {
-                Capsule().fill(Color.black.opacity(0.08)).frame(width: width, height: 9)
-                Capsule().fill(fill).frame(width: width * frac, height: 9)
-            }
-            if showsLabel {
-                Text("\(Int(value.rounded()))").font(CX.label(13)).foregroundStyle(CX.navy).monospacedDigit()
-            }
-        }
-        .padding(.horizontal, 11).padding(.vertical, 8)
-        .background(.white, in: Capsule())
-        .overlay(Capsule().stroke(CX.hairline, lineWidth: 1.5))
-    }
 }
 
 // MARK: - Go Pro upsell
@@ -169,15 +207,7 @@ struct GoProSheet: View {
                     Text("Serious Training for Serious Clinicians.")
                         .font(CX.heading(18)).foregroundStyle(CX.navy).multilineTextAlignment(.center)
 
-                    CXCard {
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text("Cortex Pro unlocks:").font(CX.heading(17)).foregroundStyle(CX.teal)
-                            proRow("Cases cost far less energy (\(AppState.energyText(AppState.proCaseEnergyCost)) vs \(AppState.energyText(AppState.randomCaseEnergyCost)))")
-                            proRow("Advanced & senior-level cases")
-                            proRow("High-complexity, multi-morbidity patients")
-                            proRow("Full mentor reasoning on every case")
-                        }.frame(maxWidth: .infinity, alignment: .leading)
-                    }
+                    comparisonCard
 
                     if store.isPro {
                         proActiveCard
@@ -206,9 +236,10 @@ struct GoProSheet: View {
                 .padding(.horizontal, 22).padding(.bottom, 24)
             }
         }
-        .onAppear { selectedID = selectedID ?? store.plans.last?.id }
+        .onAppear { selectedID = selectedID ?? orderedPlans.first?.id }
+        .trackScreen("GoPro Paywall")
         .onChange(of: store.plans.count) { _, _ in
-            if selectedID == nil { selectedID = store.plans.last?.id }
+            if selectedID == nil { selectedID = orderedPlans.first?.id }
         }
     }
 
@@ -229,40 +260,62 @@ struct GoProSheet: View {
             }
         } else {
             VStack(spacing: 10) {
-                ForEach(store.plans) { plan in
+                ForEach(orderedPlans) { plan in
                     planRow(plan)
                 }
             }
         }
     }
 
+    /// Plans with the yearly plan shown first (above monthly).
+    private var orderedPlans: [ProPlan] {
+        store.plans.sorted { ($0.isAnnual ? 0 : 1) < ($1.isAnnual ? 0 : 1) }
+    }
+
     private func planRow(_ plan: ProPlan) -> some View {
         let isSelected = selectedID == plan.id
         return Button { selectedID = plan.id } label: {
             HStack(spacing: 12) {
-                Image(systemName: isSelected ? "largecircle.fill.circle" : "circle")
-                    .font(.system(size: 22)).foregroundStyle(isSelected ? CX.orange : CX.hairline)
+                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 22)).foregroundStyle(isSelected ? CX.mustard : CX.hairline)
+                    .contentTransition(.symbolEffect(.replace))
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
-                        Text(plan.title).font(CX.heading(17)).foregroundStyle(CX.navy)
+                        Text(plan.title).font(CX.heading(17)).foregroundStyle(isSelected ? CX.cream : CX.navy)
                         if plan.isAnnual {
                             Text("BEST VALUE").font(CX.label(10)).foregroundStyle(.white)
                                 .padding(.horizontal, 7).padding(.vertical, 3)
-                                .background(CX.teal, in: Capsule())
+                                .background(CX.tomato, in: Capsule())
                         }
                     }
-                    Text(plan.periodLabel).font(CX.body(14)).foregroundStyle(CX.navySoft)
+                    // Annual plan: lead with the per-month equivalent, and state the
+                    // real (yearly) billing underneath so it's clear and accurate.
+                    if plan.isAnnual, let perMonth = plan.monthlyEquivalentString {
+                        Text("\(perMonth) / month").font(CX.body(14)).foregroundStyle(isSelected ? CX.cream.opacity(0.75) : CX.navySoft)
+                        Text("billed yearly at \(plan.priceString)").font(CX.label(12)).foregroundStyle(isSelected ? CX.cream.opacity(0.75) : CX.navySoft)
+                    } else {
+                        Text(plan.periodLabel).font(CX.body(14)).foregroundStyle(isSelected ? CX.cream.opacity(0.75) : CX.navySoft)
+                    }
                     if let trial = plan.trialLabel {
-                        Text("✨ \(trial), then renews").font(CX.label(12)).foregroundStyle(CX.teal)
+                        Text("✨ \(trial), then renews").font(CX.label(12)).foregroundStyle(isSelected ? CX.mustard : CX.teal)
                     }
                 }
                 Spacer()
-                Text(plan.priceString).font(CX.heading(18)).foregroundStyle(CX.navy)
+                // Annual: headline the per-month price; monthly: its own price.
+                if plan.isAnnual, let perMonth = plan.monthlyEquivalentString {
+                    VStack(alignment: .trailing, spacing: 0) {
+                        Text(perMonth).font(CX.serif(20)).foregroundStyle(isSelected ? CX.cream : CX.navy)
+                        Text("/mo").font(CX.label(11)).foregroundStyle(isSelected ? CX.cream.opacity(0.75) : CX.navySoft)
+                    }
+                } else {
+                    Text(plan.priceString).font(CX.serif(20)).foregroundStyle(isSelected ? CX.cream : CX.navy)
+                }
             }
             .padding(16)
-            .background(CX.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .stroke(isSelected ? CX.orange : CX.hairline, lineWidth: isSelected ? 2 : 1.5))
+            .background(isSelected ? CX.ink : CX.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(isSelected ? .clear : CX.hairline, lineWidth: 1.5))
+            .animation(.spring(response: 0.3, dampingFraction: 0.75), value: isSelected)
         }.buttonStyle(.plain)
     }
 
@@ -294,10 +347,10 @@ struct GoProSheet: View {
                     Image(systemName: "ticket.fill")
                     Text("Redeem a coupon code")
                 }
-                .font(CX.heading(16)).foregroundStyle(CX.orange)
-                .frame(maxWidth: .infinity).padding(.vertical, 13)
-                .background(CX.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(CX.orange, lineWidth: 2))
+                .font(CX.heading(16)).foregroundStyle(CX.ink)
+                .frame(maxWidth: .infinity).padding(.vertical, 14)
+                .background(CX.card, in: Capsule())
+                .overlay(Capsule().stroke(CX.ink, lineWidth: 1.5))
             }
             .buttonStyle(PressStyle())
             Text("Got a coupon? Redeem it for a free month of Pro.")
@@ -332,7 +385,7 @@ struct GoProSheet: View {
                     .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(CX.hairline, lineWidth: 1.5))
             }.buttonStyle(PressStyle())
             if !cancelled {
-                Text("Cancelling stops the next renewal — you keep Pro until the current period ends.")
+                Text("Cancelling stops the next renewal - you keep Pro until the current period ends.")
                     .font(CX.label(11)).foregroundStyle(CX.navySoft).multilineTextAlignment(.center)
             }
         }
@@ -361,10 +414,54 @@ struct GoProSheet: View {
         }
     }
 
-    private func proRow(_ t: String) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: "checkmark.seal.fill").foregroundStyle(CX.teal)
-            Text(t).font(CX.body(15)).foregroundStyle(CX.navySoft)
+    // MARK: Free vs Pro comparison
+
+    /// One cell in the comparison: a tick, a cross, or a short value (energy).
+    private enum CompareCell { case yes, no, value(String) }
+
+    private var comparisonCard: some View {
+        CXCard {
+            VStack(spacing: 0) {
+                // Column headers.
+                HStack(spacing: 0) {
+                    Text("What you get").font(CX.label(12)).foregroundStyle(CX.navySoft)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Text("FREE").font(CX.label(12)).foregroundStyle(CX.navySoft).frame(width: 72)
+                    Text("PRO").font(CX.label(12)).foregroundStyle(CX.orange).frame(width: 72)
+                }
+                .padding(.bottom, 4)
+                compareRow("Simulator cases", free: .value("1"), pro: .value("All"))
+                compareRow("Credits every month", free: .no, pro: .value("100"))
+                compareRow("Clinical insights & AI tutor", free: .no, pro: .yes)
+                compareRow("Advanced & senior-level cases", free: .no, pro: .yes)
+                compareRow("Full mentor reasoning", free: .no, pro: .yes)
+            }.frame(maxWidth: .infinity)
+        }
+    }
+
+    private func compareRow(_ title: String, free: CompareCell, pro: CompareCell) -> some View {
+        VStack(spacing: 0) {
+            Divider().overlay(CX.hairline)
+            HStack(spacing: 0) {
+                Text(title).font(CX.body(14)).foregroundStyle(CX.navy)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                compareCell(free, valueTint: CX.navySoft).frame(width: 72)
+                compareCell(pro, valueTint: CX.teal).frame(width: 72)
+            }
+            .padding(.vertical, 11)
+        }
+    }
+
+    @ViewBuilder private func compareCell(_ c: CompareCell, valueTint: Color) -> some View {
+        switch c {
+        case .yes:
+            Image(systemName: "checkmark.circle.fill").font(.system(size: 19)).foregroundStyle(CX.teal)
+        case .no:
+            Image(systemName: "xmark.circle.fill").font(.system(size: 19)).foregroundStyle(CX.navySoft.opacity(0.3))
+        case .value(let s):
+            Text(s).font(CX.heading(15)).foregroundStyle(valueTint)
+                .lineLimit(1).minimumScaleFactor(0.6).allowsTightening(true)
+                .multilineTextAlignment(.center)
         }
     }
 

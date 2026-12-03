@@ -17,8 +17,23 @@ final class AppState: ObservableObject {
     /// that flipping it actually re-renders RootView and shows the main app.
     @Published var onboarded: Bool { didSet { defaults.set(onboarded, forKey: "onboarded") } }
 
+    /// Drives the one-time Pro paywall shown right after the user solves their
+    /// very first case (any practice or simulator case). Not persisted — it's a
+    /// transient "present it now" signal observed by the UI.
+    @Published var showFirstCasePaywall = false
+    /// Sticky flag: the first-case paywall has been shown once (or skipped because
+    /// the user was already Pro). Persisted so it never reappears.
+    private var firstCasePaywallShown: Bool { didSet { defaults.set(firstCasePaywallShown, forKey: K.firstCasePaywall) } }
+
     /// XP is the lifetime score that drives the Leagues ranking.
-    @Published var lifetimeXP: Int  { didSet { defaults.set(lifetimeXP, forKey: K.xp) } }
+    @Published var lifetimeXP: Int  {
+        didSet {
+            defaults.set(lifetimeXP, forKey: K.xp)
+            // Deferred a tick: a case's XP lands just before the case is counted,
+            // so wait for the count to catch up before updating the chart.
+            DispatchQueue.main.async { [weak self] in self?.syncAverageHistory() }
+        }
+    }
     /// Coins are the spendable currency — earned by solving cases, spent to
     /// unlock Mentor Insight.
     @Published var coins: Int       { didSet { defaults.set(coins, forKey: K.coins) } }
@@ -36,7 +51,7 @@ final class AppState: ObservableObject {
     /// Full Life bar — restored every GMT day.
     nonisolated static let maxLife = 100.0
 
-    /// Country chosen during onboarding (persisted). Emergency timing uses the
+    /// Country chosen during onboarding (persisted). Reminder timing uses the
     /// device's own timezone, which is more precise than country.
     @Published var country: String { didSet { defaults.set(country, forKey: K.country) } }
 
@@ -71,6 +86,11 @@ final class AppState: ObservableObject {
     /// A pending "setback" (lost streak / league demotion) to commiserate with
     /// the player. Transient — surfaced once as a sheet, then cleared. Not saved.
     @Published var pendingSetback: SetbackInfo? = nil
+    /// A streak just lost during a case, held until the case flow closes. Setting
+    /// `pendingSetback` mid-case would present its sheet on top of the case cover
+    /// and tear down the outcome screen, so we queue it and surface it on dismiss
+    /// (see `surfaceQueuedSetback()`). Transient — not saved.
+    @Published var queuedStreakLoss: Int? = nil
     /// A case link the player tapped outside the app (a friend's challenge).
     /// Transient — the main tab view opens it, then clears it. Not saved.
     @Published var pendingLink: CortexLink? = nil
@@ -86,6 +106,11 @@ final class AppState: ObservableObject {
     @Published private(set) var solvedCaseIDs: Set<String> {
         didSet { defaults.set(Array(solvedCaseIDs), forKey: K.solvedCases) }
     }
+    /// Simulator case ids the player has completed (reached the debrief) — drives the
+    /// green "solved" tick on simulator case rows and buckets.
+    @Published private(set) var solvedSimCaseIDs: Set<String> {
+        didSet { defaults.set(Array(solvedSimCaseIDs), forKey: K.solvedSimCases) }
+    }
     /// Count of distinct cases solved per specialty — drives mastery trophies.
     @Published private(set) var specialtySolved: [String: Int] {
         didSet { defaults.set(specialtySolved, forKey: K.specialtySolved) }
@@ -95,18 +120,60 @@ final class AppState: ObservableObject {
     @Published private(set) var caseTrophies: [String: Int] {
         didSet { defaults.set(caseTrophies, forKey: K.caseTrophies) }
     }
+    /// When each case was last completed (epoch seconds), and the XP it scored.
+    /// A completion below `reviewThresholdXP` is held out of the random pool for
+    /// `reviewCooldownDays`, then served again for review.
+    @Published private(set) var caseCompletedAt: [String: Double] {
+        didSet { defaults.set(caseCompletedAt, forKey: K.caseCompletedAt) }
+    }
+    @Published private(set) var caseLastXP: [String: Int] {
+        didSet { defaults.set(caseLastXP, forKey: K.caseLastXP) }
+    }
 
     // MARK: Solved progress (persisted)
     /// Cases finished with the correct diagnosis. Broken into trophy tiers by
     /// how well the workup went: gold = perfect, silver = strong, bronze = solved.
     @Published private(set) var casesSolved: Int { didSet { defaults.set(casesSolved, forKey: K.casesSolved) } }
     /// Total cases finished (regardless of outcome) — used to qualify for the league.
-    @Published private(set) var casesFinished: Int { didSet { defaults.set(casesFinished, forKey: K.casesFinished) } }
+    @Published private(set) var casesFinished: Int { didSet { defaults.set(casesFinished, forKey: K.casesFinished); syncAverageHistory() } }
+    /// The average score (lifetime XP ÷ cases) recorded after each finished case,
+    /// oldest first — plotted as the Me tab's "Average Score" line chart.
+    @Published private(set) var averageHistory: [Double] { didSet { defaults.set(averageHistory, forKey: K.avgHistory) } }
+    /// Lifetime score after each solved case (cases solved → lifetime score),
+    /// oldest first — plotted as the Me tab's line chart.
+    @Published private(set) var scoreHistory: [ScorePoint] {
+        didSet { if let d = try? JSONEncoder().encode(scoreHistory) { defaults.set(d, forKey: K.scoreHistory) } }
+    }
+    /// MCQ progress: mastered questions + the review schedule for wrong answers.
+    @Published private(set) var mcqProgress: MCQProgress {
+        didSet { if let d = try? JSONEncoder().encode(mcqProgress) { defaults.set(d, forKey: K.mcq) } }
+    }
+    /// The case count the last chart point belongs to (one point per case count).
+    private var averageHistoryCount: Int { didSet { defaults.set(averageHistoryCount, forKey: K.avgCount) } }
     /// XP earned in the current league week (resets every week). Drives the league rank.
     @Published private(set) var weeklyXP: Int { didSet { defaults.set(weeklyXP, forKey: K.weeklyXP) } }
     /// Cases finished in the current league week — need ≥1 to enter the leaderboard.
     @Published private(set) var leagueCasesThisWeek: Int { didSet { defaults.set(leagueCasesThisWeek, forKey: K.leagueCases) } }
     private var lastLeagueWeek: Int { didSet { defaults.set(lastLeagueWeek, forKey: K.leagueWeek) } }
+    /// Simulator cases started this calendar month (GMT) — Pro is capped at 150/mo.
+    @Published private(set) var simCasesThisWeek: Int { didSet { defaults.set(simCasesThisWeek, forKey: K.simWeekCount) } }
+    private var lastSimWeek: Int { didSet { defaults.set(lastSimWeek, forKey: K.simWeek) } }
+    /// A simulator case the player started but left unfinished (closed the
+    /// encounter or quit the app before the debrief). Drives the "continue your
+    /// last case" prompt. Cleared when the case finishes or the player discards it.
+    /// The case's energy + weekly slot were already spent when it was started, so
+    /// resuming never re-charges and discarding never refunds.
+    @Published private(set) var inProgressSim: InProgressSim? {
+        didSet {
+            if let v = inProgressSim, let data = try? JSONEncoder().encode(v) {
+                defaults.set(data, forKey: K.inProgressSim)
+            } else { defaults.removeObject(forKey: K.inProgressSim) }
+        }
+    }
+    /// Whether this (free) player has already solved their one free simulator case.
+    /// Once true, the free case is Pro-locked like every other simulator case.
+    /// Pro players ignore this entirely. Persists for the lifetime of the account.
+    @Published private(set) var freeSimCaseUsed: Bool { didSet { defaults.set(freeSimCaseUsed, forKey: K.freeSimUsed) } }
     @Published private(set) var gold: Int        { didSet { defaults.set(gold, forKey: K.gold) } }
     @Published private(set) var silver: Int      { didSet { defaults.set(silver, forKey: K.silver) } }
     @Published private(set) var bronze: Int      { didSet { defaults.set(bronze, forKey: K.bronze) } }
@@ -123,13 +190,22 @@ final class AppState: ObservableObject {
     private let defaults = UserDefaults.standard
     private enum K {
         static let xp = "cx.lifetimeXP", coins = "cx.coins", life = "cx.life", lifeDay = "cx.lifeDay"
+        static let firstCasePaywall = "cx.firstCasePaywallShown"
         static let energyDate = "cx.lastEnergyDate"
         static let streak = "cx.streak", lastDay = "cx.lastActiveDay", country = "cx.country"
         static let casesSolved = "cx.casesSolved", gold = "cx.gold", silver = "cx.silver", bronze = "cx.bronze"
         static let casesFinished = "cx.casesFinished", topThree = "cx.topThreeFinishes"
+        static let avgHistory = "cx.averageHistory", avgCount = "cx.averageHistoryCount"
+        static let scoreHistory = "cx.scoreHistory"
+        static let mcq = "cx.mcqProgress"
         static let weeklyXP = "cx.weeklyXP", leagueCases = "cx.leagueCasesThisWeek", leagueWeek = "cx.leagueWeek"
+        static let simWeekCount = "cx.simCasesThisWeek", simWeek = "cx.simWeek"
+        static let inProgressSim = "cx.inProgressSimCase"
+        static let freeSimUsed = "cx.freeSimCaseUsed"
         static let solvedDaily = "cx.solvedDaily", playerId = "cx.playerId", name = "cx.name"
         static let solvedCases = "cx.solvedCases", caseTrophies = "cx.caseTrophies"
+        static let solvedSimCases = "cx.solvedSimCases"
+        static let caseCompletedAt = "cx.caseCompletedAt", caseLastXP = "cx.caseLastXP"
         static let freezes = "cx.streakFreezes", activeDays = "cx.activeDays", highStreak = "cx.highStreak"
         static let leagueTier = "cx.leagueTier", leagueResultWeek = "cx.leagueResultWeek"
         static let specialtySolved = "cx.specialtySolved"
@@ -141,6 +217,7 @@ final class AppState: ObservableObject {
     init() {
         let d = UserDefaults.standard
         onboarded = d.bool(forKey: "onboarded")
+        firstCasePaywallShown = d.bool(forKey: K.firstCasePaywall)
         if let pid = d.string(forKey: K.playerId) {
             playerId = pid
         } else {
@@ -165,8 +242,11 @@ final class AppState: ObservableObject {
         activeDays = Set(d.array(forKey: K.activeDays) as? [Int] ?? [])
         solvedDailyDays = Set(d.array(forKey: K.solvedDaily) as? [Int] ?? [])
         solvedCaseIDs = Set(d.stringArray(forKey: K.solvedCases) ?? [])
+        solvedSimCaseIDs = Set(d.stringArray(forKey: K.solvedSimCases) ?? [])
         specialtySolved = d.dictionary(forKey: K.specialtySolved) as? [String: Int] ?? [:]
         caseTrophies = d.dictionary(forKey: K.caseTrophies) as? [String: Int] ?? [:]
+        caseCompletedAt = d.dictionary(forKey: K.caseCompletedAt) as? [String: Double] ?? [:]
+        caseLastXP = d.dictionary(forKey: K.caseLastXP) as? [String: Int] ?? [:]
         if let storedName = d.string(forKey: K.name), storedName != "Dr. Vix" {
             displayName = storedName
         } else {
@@ -179,9 +259,19 @@ final class AppState: ObservableObject {
         }
         casesSolved = d.object(forKey: K.casesSolved) as? Int ?? 0
         casesFinished = d.object(forKey: K.casesFinished) as? Int ?? 0
+        averageHistory = d.array(forKey: K.avgHistory) as? [Double] ?? []
+        averageHistoryCount = d.object(forKey: K.avgCount) as? Int ?? 0
+        scoreHistory = d.data(forKey: K.scoreHistory).flatMap { try? JSONDecoder().decode([ScorePoint].self, from: $0) } ?? []
+        mcqProgress = d.data(forKey: K.mcq).flatMap { try? JSONDecoder().decode(MCQProgress.self, from: $0) } ?? MCQProgress()
         weeklyXP = d.object(forKey: K.weeklyXP) as? Int ?? 0
         leagueCasesThisWeek = d.object(forKey: K.leagueCases) as? Int ?? 0
         lastLeagueWeek = d.object(forKey: K.leagueWeek) as? Int ?? Self.gmtWeek()
+        simCasesThisWeek = d.object(forKey: K.simWeekCount) as? Int ?? 0
+        if let data = d.data(forKey: K.inProgressSim) {
+            inProgressSim = try? JSONDecoder().decode(InProgressSim.self, from: data)
+        }
+        freeSimCaseUsed = d.bool(forKey: K.freeSimUsed)
+        lastSimWeek = d.object(forKey: K.simWeek) as? Int ?? Self.gmtWeek()
         gold   = d.object(forKey: K.gold)   as? Int ?? 0
         silver = d.object(forKey: K.silver) as? Int ?? 0
         bronze = d.object(forKey: K.bronze) as? Int ?? 0
@@ -224,6 +314,28 @@ final class AppState: ObservableObject {
         var casesSolved = 0, casesFinished = 0, weeklyXP = 0, leagueCasesThisWeek = 0
         var lastLeagueWeek = 0, gold = 0, silver = 0, bronze = 0, topThreeFinishes = 0
         var leagueTier = 0, lastLeagueResultWeek = 0
+        // Simulator per-account progress — kept with the account so a new account on
+        // the same device starts fresh (one free case, no leftover "resume" case) and
+        // a returning account restores its own state. OPTIONAL so older cloud profiles
+        // (saved before this existed) still decode — a missing `sim` key → nil →
+        // fresh sim defaults (free case available, nothing to resume).
+        var sim: SimProgress? = nil
+        // Average-score chart history. OPTIONAL so older cloud profiles still decode.
+        var avgHistory: [Double]? = nil
+        var avgCount: Int? = nil
+        // MCQ progress. OPTIONAL so older cloud profiles still decode.
+        var mcq: MCQProgress? = nil
+        // Lifetime-score chart points. OPTIONAL so older cloud profiles still decode.
+        var scoreHistory: [ScorePoint]? = nil
+    }
+
+    /// Simulator progress that travels with the account (not the device).
+    struct SimProgress: Codable {
+        var freeSimCaseUsed = false
+        var simCasesThisWeek = 0
+        var lastSimWeek = 0
+        var solvedSimCaseIDs: [String] = []
+        var inProgressSim: InProgressSim? = nil
     }
 
     func exportProfile() -> ProfileState {
@@ -238,7 +350,14 @@ final class AppState: ObservableObject {
             casesSolved: casesSolved, casesFinished: casesFinished,
             weeklyXP: weeklyXP, leagueCasesThisWeek: leagueCasesThisWeek, lastLeagueWeek: lastLeagueWeek,
             gold: gold, silver: silver, bronze: bronze, topThreeFinishes: topThreeFinishes,
-            leagueTier: leagueTier, lastLeagueResultWeek: lastLeagueResultWeek)
+            leagueTier: leagueTier, lastLeagueResultWeek: lastLeagueResultWeek,
+            sim: SimProgress(
+                freeSimCaseUsed: freeSimCaseUsed,
+                simCasesThisWeek: simCasesThisWeek, lastSimWeek: lastSimWeek,
+                solvedSimCaseIDs: Array(solvedSimCaseIDs),
+                inProgressSim: inProgressSim),
+            avgHistory: averageHistory, avgCount: averageHistoryCount, mcq: mcqProgress,
+            scoreHistory: scoreHistory)
     }
 
     func applyProfile(_ p: ProfileState) {
@@ -257,6 +376,18 @@ final class AppState: ObservableObject {
         gold = p.gold; silver = p.silver; bronze = p.bronze; topThreeFinishes = p.topThreeFinishes
         leagueTier = p.leagueTier
         lastLeagueResultWeek = Swift.max(lastLeagueResultWeek, p.lastLeagueResultWeek)
+        // Simulator per-account progress (fresh account or pre-sim cloud profile →
+        // defaults: free case available, no leftover resume case, zero weekly count).
+        let sim = p.sim ?? SimProgress()
+        freeSimCaseUsed = sim.freeSimCaseUsed
+        simCasesThisWeek = sim.simCasesThisWeek; lastSimWeek = sim.lastSimWeek
+        solvedSimCaseIDs = Set(sim.solvedSimCaseIDs)
+        inProgressSim = sim.inProgressSim
+        averageHistory = p.avgHistory ?? []
+        averageHistoryCount = p.avgCount ?? (averageHistory.isEmpty ? 0 : casesFinished)
+        mcqProgress = p.mcq ?? MCQProgress()
+        scoreHistory = p.scoreHistory ?? []
+        syncAverageHistory()
         refreshForNewDay()
     }
 
@@ -409,6 +540,15 @@ final class AppState: ObservableObject {
         // Unix epoch (1970-01-01) was a Thursday; shift by 4 days so weeks start Monday.
         return (gmtDay(date) + 4) / 7
     }
+
+    /// A monotonic month index (year*12 + month) in GMT — for the monthly
+    /// simulator cap rollover.
+    nonisolated static func gmtMonth(_ date: Date = Date()) -> Int {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "GMT")!
+        let c = cal.dateComponents([.year, .month], from: date)
+        return (c.year ?? 1970) * 12 + (c.month ?? 1)
+    }
     /// Whole days remaining in the current league week (for "resets in N days").
     var leagueDaysLeft: Int {
         let dayInWeek = (Self.gmtDay() + 4) % 7      // 0 = Monday … 6 = Sunday
@@ -426,6 +566,11 @@ final class AppState: ObservableObject {
             weeklyXP = 0
             leagueCasesThisWeek = 0
             lastLeagueWeek = week
+        }
+        // Reset the simulator weekly cap at the start of each new week.
+        if week != lastSimWeek {
+            simCasesThisWeek = 0
+            lastSimWeek = week
         }
     }
 
@@ -456,6 +601,56 @@ final class AppState: ObservableObject {
 
     // MARK: Solved cases (per-case, by id)
     func isCaseSolved(_ id: UUID) -> Bool { solvedCaseIDs.contains(id.uuidString) }
+
+    /// Simulator cases are keyed by their string id (not a UUID).
+    func isSimCaseSolved(_ id: String) -> Bool { solvedSimCaseIDs.contains(id) }
+    func markSimCaseSolved(_ id: String) {
+        guard !id.isEmpty else { return }
+        solvedSimCaseIDs.insert(id)
+    }
+
+    // MARK: Case review rotation (random-pool cooldown for low scores)
+    /// Below this XP a completed case is "needs review" — not counted solved and
+    /// re-served in the random section after the cooldown. Matches `CaseSession.solvedXP`.
+    static let reviewThresholdXP = 40
+    /// The pass mark (out of 100). Below it a case stays unsolved: no lifetime
+    /// XP is added and it doesn't count toward the case total.
+    static let passingScore = 40
+    /// The pass mark for simulator cases (out of 100) — lower than practice
+    /// cases. Below it the simulator case stays unsolved and adds nothing.
+    static let simPassingScore = 20
+    /// Days a low-scoring case is held out of the random pool before it's due again.
+    static let reviewCooldownDays = 14.0
+
+    /// Record a case completion (any score) — its most recent XP and the time.
+    /// Called on every energy-costing random-case finish; scoring is unchanged.
+    func recordCompletion(_ id: UUID, xp: Int) {
+        caseCompletedAt[id.uuidString] = Date().timeIntervalSince1970
+        caseLastXP[id.uuidString] = xp
+    }
+    /// Played to a result at least once (or solved before completion-tracking existed).
+    func isCaseCompleted(_ id: UUID) -> Bool {
+        caseCompletedAt[id.uuidString] != nil || solvedCaseIDs.contains(id.uuidString)
+    }
+    /// A completed case whose most recent score was below the review threshold.
+    func caseNeedsReview(_ id: UUID) -> Bool {
+        guard let xp = caseLastXP[id.uuidString] else { return false }
+        return xp < Self.reviewThresholdXP
+    }
+    /// A low-scoring case whose 14-day cooldown has elapsed — due to reappear.
+    func isReviewDue(_ id: UUID) -> Bool {
+        guard caseNeedsReview(id), let ts = caseCompletedAt[id.uuidString] else { return false }
+        return (Date().timeIntervalSince1970 - ts) / 86_400 >= Self.reviewCooldownDays
+    }
+    /// May appear in the random pool while unfinished, or once a low-scoring
+    /// completion is due for review. A case that's ever been solved is held out
+    /// for good — an admin edit (which keeps the case's id) or a later low-scoring
+    /// replay never flips it back to unsolved. Cases still inside their review
+    /// cooldown are also held out.
+    func availableForRandom(_ id: UUID) -> Bool {
+        if isCaseSolved(id) { return false }
+        return !isCaseCompleted(id) || isReviewDue(id)
+    }
     /// Mark a case solved. The first time a given case is solved, it also counts
     /// toward that specialty's mastery trophy.
     func markCaseSolved(_ id: UUID, specialty: String = "") {
@@ -525,7 +720,9 @@ final class AppState: ObservableObject {
                 streakFreezes -= missed                     // freezes save the streak
                 streak += 1
             } else {
-                if streak > 0 { pendingSetback = .streakLost(streak) }   // commiserate the loss
+                // Queue the commiseration — surfaced once the case flow closes, so
+                // its sheet doesn't erupt over the in-progress case's outcome.
+                if streak > 0 { queuedStreakLoss = streak }
                 streak = 1                                  // streak broken
             }
         }
@@ -539,6 +736,12 @@ final class AppState: ObservableObject {
             if brokeRecord && streak > 1 { coins += 500 }       // broke your highest-ever streak
             if streak % 10 == 0 { coins += 500 }                // every 10-day streak milestone
         }
+    }
+
+    /// Streaks are no longer shown in the app, so a queued streak-loss is just
+    /// cleared — the "Streak Lost" sheet never appears.
+    func surfaceQueuedSetback() {
+        queuedStreakLoss = nil
     }
 
     // MARK: Shop
@@ -578,11 +781,63 @@ final class AppState: ObservableObject {
         return Swift.min(maxEnergyCost, Swift.max(minEnergyCost, cost))
     }
 
-    /// Energy a random/practice/past case costs. Free players pay a flat 16.5
-    /// (~6 per full bar); Pro players pay only 8.5 (~12 per full bar).
-    static let randomCaseEnergyCost = 16.5
-    static let proCaseEnergyCost = 8.5
+    /// Energy a practice/clinical case costs. Free players pay 25 (4 per full
+    /// bar → ~4 practice cases a day). Pro players pay nothing — practice is
+    /// unlimited.
+    static let randomCaseEnergyCost = 25.0
+    static let proCaseEnergyCost = 0.0
     var randomCaseCost: Double { isPro ? Self.proCaseEnergyCost : Self.randomCaseEnergyCost }
+
+    /// Energy a simulator case costs. Only Pro plays the full catalogue: 16.5
+    /// each (6 per full bar → ~6 simulator cases a day). Free players get the one
+    /// free simulator case at no energy cost.
+    static let proSimEnergyCost = 16.5
+    var simCaseCost: Double { isPro ? Self.proSimEnergyCost : 0 }
+
+    // (The old Pro "30 simulator cases a week" cap was replaced by AI credits —
+    // see SupabaseService.credits / supabase/credits.sql. `simCasesThisWeek` is
+    // kept only so older synced profiles still decode.)
+
+    /// A simulator case left mid-way, enough to resume it or decide its fate.
+    struct InProgressSim: Codable, Equatable {
+        var encounterId: String
+        var caseId: String
+        var title: String
+        var phase: String
+    }
+
+    /// Remember the case the player just started so it can be resumed if they
+    /// leave before the debrief. Its energy + weekly slot were already charged at
+    /// start, so neither resuming nor discarding changes the balance.
+    func setSimInProgress(encounterId: String, caseId: String, title: String, phase: String) {
+        guard !encounterId.isEmpty, !caseId.isEmpty else { return }
+        inProgressSim = InProgressSim(encounterId: encounterId, caseId: caseId, title: title, phase: phase)
+    }
+    /// Keep the saved phase current as the player moves through the encounter.
+    func updateSimInProgressPhase(_ phase: String) {
+        guard var v = inProgressSim else { return }
+        v.phase = phase
+        inProgressSim = v
+    }
+    /// Drop the saved case — on completion (debrief) or when the player discards it.
+    func clearSimInProgress() { inProgressSim = nil }
+
+    /// Record that the (free) player has solved their one free simulator case.
+    /// After this the free case is Pro-locked like every other simulator case.
+    /// No-op for Pro players and if already set.
+    func markFreeSimCaseUsed() {
+        guard !isPro, !freeSimCaseUsed else { return }
+        freeSimCaseUsed = true
+    }
+
+    /// Whether this player can play the given simulator case right now.
+    /// • Pro → every case is unlocked.
+    /// • Free → ONLY the one designated free case, and ONLY until they've completed
+    ///   it once. After that the free case re-locks and the whole catalogue is
+    ///   Pro-locked until they subscribe.
+    func isSimCaseUnlocked(isFree: Bool) -> Bool {
+        isPro || (isFree && !freeSimCaseUsed)
+    }
 
     /// A short human label for an energy amount — drops a trailing ".0".
     static func energyText(_ v: Double) -> String {
@@ -660,6 +915,86 @@ final class AppState: ObservableObject {
         leagueCasesThisWeek += 1
     }
 
+    /// Average score = lifetime XP ÷ cases (0 before the first case).
+    var averageScore: Double {
+        casesFinished > 0 ? Double(lifetimeXP) / Double(casesFinished) : 0
+    }
+
+    // MARK: MCQs
+    /// Record an answer. Correct → retired from the random loop. Wrong → due
+    /// again after a random 15–20 further answers.
+    func recordMCQ(_ id: String, correct: Bool) {
+        var p = mcqProgress
+        p.answered += 1
+        if correct {
+            if !p.correctIDs.contains(id) { p.correctIDs.append(id) }
+            p.reviewDue[id] = nil
+        } else {
+            p.correctIDs.removeAll { $0 == id }
+            p.reviewDue[id] = p.answered + Int.random(in: 15...20)
+        }
+        mcqProgress = p
+    }
+
+    func isMCQMastered(_ id: String) -> Bool { mcqProgress.correctIDs.contains(id) }
+    func mcqNeedsReview(_ id: String) -> Bool { mcqProgress.reviewDue[id] != nil }
+    /// Servable in the random loop right now: not mastered, and either new or a
+    /// review that has come due.
+    func isMCQReadyNow(_ id: String) -> Bool {
+        guard !isMCQMastered(id) else { return false }
+        guard let due = mcqProgress.reviewDue[id] else { return true }
+        return due <= mcqProgress.answered
+    }
+
+    /// The next MCQ for the random loop: a review that has come due first, else a
+    /// fresh (never-mastered, not-pending) question at random. If only pending
+    /// reviews remain, the soonest one is served. nil = everything mastered.
+    func nextRandomMCQ(from pool: [MCQ], excluding current: String? = nil) -> MCQ? {
+        let p = mcqProgress
+        let candidates = pool.filter { $0.id != current }
+        let due = candidates.filter { (p.reviewDue[$0.id] ?? .max) <= p.answered }
+        if let d = due.randomElement() { return d }
+        let fresh = candidates.filter { !p.correctIDs.contains($0.id) && p.reviewDue[$0.id] == nil }
+        if let f = fresh.randomElement() { return f }
+        let pending = candidates.filter { p.reviewDue[$0.id] != nil }
+        return pending.min { (p.reviewDue[$0.id] ?? .max) < (p.reviewDue[$1.id] ?? .max) }
+    }
+
+    /// Keep the chart in step with lifetime XP and the case count. Runs whenever
+    /// either changes: a new case count adds a point; any other XP change (e.g.
+    /// the XP landing just before the case is counted) updates the latest point,
+    /// so the last point always equals lifetime XP ÷ cases. Keeps the latest 50.
+    func syncAverageHistory() {
+        guard casesFinished > 0 else { return }
+        let avg = averageScore
+        if averageHistory.isEmpty || casesFinished > averageHistoryCount {
+            averageHistory.append(avg)
+        } else {
+            averageHistory[averageHistory.count - 1] = avg
+        }
+        averageHistoryCount = casesFinished
+        if averageHistory.count > 50 { averageHistory.removeFirst(averageHistory.count - 50) }
+
+        // Lifetime score vs cases solved: one point per case count — a new point
+        // when the count goes up, otherwise the latest point follows the score.
+        let point = ScorePoint(cases: casesFinished, score: lifetimeXP)
+        if let last = scoreHistory.last, last.cases == casesFinished {
+            if last.score != lifetimeXP { scoreHistory[scoreHistory.count - 1] = point }
+        } else if (scoreHistory.last?.cases ?? -1) < casesFinished {
+            scoreHistory.append(point)
+        }
+        if scoreHistory.count > 200 { scoreHistory.removeFirst(scoreHistory.count - 200) }
+    }
+
+    /// Call when ANY case (practice or simulator) is completed. The first time
+    /// this ever happens we surface the Pro paywall once (non-Pro users only); the
+    /// sticky flag ensures it never appears again.
+    func noteCaseCompleted() {
+        guard !firstCasePaywallShown else { return }
+        firstCasePaywallShown = true
+        if !isPro { showFirstCasePaywall = true }
+    }
+
     /// Cases a trainee must finish this week to enter the league leaderboard.
     static let casesToQualify = 1
     /// True once the user has finished at least one case this league week.
@@ -731,7 +1066,7 @@ struct ClinicalCase: Identifiable, Codable {
 
 /// Where a server case lives, so we can grade it remotely.
 struct RemoteRef: Codable, Equatable {
-    var source: String   // "content" (clinical/daily) or "emergency"
+    var source: String   // "content" (clinical/daily)
     var id: String       // the table row's UUID
 }
 
@@ -812,43 +1147,16 @@ extension ClinicalCase {
     /// Difficulty 1…5 (defaults to a middle 3).
     var difficultyLevel: Int { Swift.min(5, Swift.max(1, difficulty ?? 3)) }
 
-    /// The hero illustration for this case — the authored `imageName` if set,
-    /// else a bundled illustration whose depicted patient matches this case's
-    /// gender and age (a young woman's case shows a young woman, a child's shows
-    /// a child, …). Stable per case, so the same case always shows the same one.
-    var heroImageName: String {
-        if let n = imageName?.trimmingCharacters(in: .whitespacesAndNewlines), !n.isEmpty { return n }
-        let candidates = Self.imageCandidates(gender: gender, age: age)
-        var h: UInt64 = 1469598103934665603
-        for b in (specialty + "|" + patientName + "|" + chiefComplaint).utf8 {
-            h = (h ^ UInt64(b)) &* 1099511628211
-        }
-        return "case-img-\(candidates[Int(h % UInt64(candidates.count))])"
-    }
-
-    /// Illustration numbers (case-img-N) whose depicted patient roughly matches
-    /// the given gender + age. The bundled images depict, in order:
-    /// 1,11 young woman · 2 elderly man · 3,4 mother+baby · 5 elderly woman ·
-    /// 6 boy · 7 girl · 8 adult man · 9 surgery (adult) · 10 surgery (elderly man).
-    static func imageCandidates(gender: String, age: String) -> [Int] {
-        let g = gender.lowercased()
-        let female = g.hasPrefix("f")
-        let male = g.hasPrefix("m")
+    /// The animated patient character (patient-1 … patient-12) shown for this
+    /// case — the same cast the Simulator uses, picked by age, sex and who gives
+    /// the history. Stable per case.
+    var avatarName: String {
         let a = age.lowercased()
-        let group: Int   // 0 = baby, 1 = child, 2 = adult, 3 = elderly
-        if a.contains("week") || a.contains("month") || a.contains("day") {
-            group = 0
-        } else {
-            let digits = a.drop(while: { !$0.isNumber }).prefix(while: { $0.isNumber })
-            let n = Int(digits) ?? 30
-            group = n <= 1 ? 0 : (n < 13 ? 1 : (n < 60 ? 2 : 3))
-        }
-        switch group {
-        case 0:  return [3, 4]                                              // baby / infant
-        case 1:  return female ? [7] : (male ? [6] : [6, 7])               // child
-        case 2:  return female ? [1, 11] : (male ? [8, 9] : [1, 8, 9, 11]) // adult
-        default: return female ? [5] : (male ? [2, 10] : [2, 5, 10])       // elderly
-        }
+        let infant = a.contains("week") || a.contains("month") || a.contains("day")
+        let years = infant ? 1 : (Int(a.drop(while: { !$0.isNumber }).prefix(while: { $0.isNumber })) ?? 30)
+        return PatientAvatar.pick(age: years, sex: gender,
+                                  text: chiefComplaint + " " + (title ?? "") + " " + (teaser ?? ""),
+                                  seed: specialty + "|" + patientName + "|" + chiefComplaint)
     }
 
     /// Info arranged into the standard clinical reading order regardless
@@ -1097,8 +1405,9 @@ final class CaseSession: ObservableObject {
     /// XP for this attempt — out of a fixed 100. Round half-up, then clamp.
     static let maxXP = 100
     /// Minimum XP for an attempt to count the case as "solved" (and stop it
-    /// reappearing). Below this it stays unsolved.
-    static let solvedXP = 25
+    /// reappearing). Below this it stays unsolved and is re-served for review
+    /// after a cooldown (see `AppState.reviewThresholdXP` / `reviewCooldownDays`).
+    static let solvedXP = 40
     var earnedXP: Int { serverXP ?? Swift.min(100, Swift.max(0, Int(rawScore.rounded()))) }
 
     /// Whether this attempt solves the case — scored at least `solvedXP`.
@@ -1178,4 +1487,10 @@ final class CaseSession: ObservableObject {
         serverXP = xp
         serverCoins = coins
     }
+}
+
+/// One point on the Me tab's chart: the lifetime score after `cases` solved cases.
+struct ScorePoint: Codable, Equatable {
+    var cases: Int
+    var score: Int
 }

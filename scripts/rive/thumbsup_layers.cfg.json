@@ -1,0 +1,40 @@
+{
+ "src": "vix-thumbsup.png",
+ "out_prefix": "thumbsup",
+ "joints": [
+  [
+   452,
+   658
+  ],
+  [
+   300,
+   628
+  ],
+  [
+   284,
+   552
+  ],
+  [
+   312,
+   448
+  ]
+ ],
+ "segments": [
+  {
+   "name": "armTuA",
+   "r": 92
+  },
+  {
+   "name": "armTuF",
+   "r": 84
+  },
+  {
+   "name": "armTuP",
+   "r": 78,
+   "tipextend": 40
+  }
+ ],
+ "shoulder_overlap": 24,
+ "seam_overlap": 34,
+ "feather": 2.4
+}

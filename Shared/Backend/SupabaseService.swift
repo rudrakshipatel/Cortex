@@ -1,7 +1,7 @@
 import Foundation
 
 /// A thin, dependency-free Supabase client (PostgREST + Auth over URLSession).
-/// Used to broadcast content/emergencies from the admin device and to sync them
+/// Used to broadcast content from the admin device and to sync it
 /// down to every user. No-ops cleanly when SupabaseConfig isn't filled in.
 @MainActor
 final class SupabaseService: ObservableObject {
@@ -48,6 +48,22 @@ final class SupabaseService: ObservableObject {
     /// in `user_metadata`). Nil for email-code sign-ins, which carry no name.
     @Published private(set) var userName: String? = UserDefaults.standard.string(forKey: "cx.sbUserName")
     private var userToken: String? { didSet { Keychain.set(userToken, for: K.userToken) } }
+
+    // MARK: AI credits
+    /// The player's AI credit balance (1 credit = $0.10 of AI cost). Pro gets 100
+    /// free credits a month (spent first, no carry-over); purchased top-ups never
+    /// expire. Nil until first loaded / when signed out.
+    struct CreditBalance: Equatable {
+        var free: Double
+        var paid: Double
+        var periodEnd: Date?
+        var isPro: Bool
+        var total: Double { free + paid }
+    }
+    @Published private(set) var credits: CreditBalance?
+    /// Set when the server refuses an AI call for lack of credits — the UI shows
+    /// the top-up sheet and clears it.
+    @Published var outOfCredits = false
 
     /// The best name available for the signed-in account: the provider's own,
     /// else a tidied form of the email's local part ("john.doe@x.com" → "John
@@ -120,6 +136,7 @@ final class SupabaseService: ObservableObject {
         userEmail = nil
         userId = nil
         userName = nil
+        credits = nil
         Keychain.delete(K.userRefresh)
         UserDefaults.standard.removeObject(forKey: "cx.sbUserEmail")
         UserDefaults.standard.removeObject(forKey: "cx.sbUserId")
@@ -243,20 +260,20 @@ final class SupabaseService: ObservableObject {
     }
 
     enum SBError: LocalizedError {
-        case notConfigured, notSignedIn, http(Int, String), badJSON
+        case notConfigured, notSignedIn, http(Int, String), badJSON, badRequest(String)
         var errorDescription: String? {
             switch self {
             case .notConfigured: return "Add your Supabase URL and anon key in SupabaseConfig.swift first."
             case .notSignedIn:   return "Your admin session expired — sign in again under Cloud sync, then retry."
             case .http(let c, let m): return "Server error \(c): \(m)"
             case .badJSON:       return "Unexpected response from server."
+            case .badRequest(let m): return m
             }
         }
     }
 
     // MARK: - Device registration (every install)
-    /// Registers the APNs token plus this device's timezone, so the server can
-    /// fire emergencies at each user's *local* time.
+    /// Registers the APNs token plus this device's timezone for push delivery.
     func registerDevice(token: String) async {
         guard isConfigured else { return }
         let body = try? JSONSerialization.data(withJSONObject: [
@@ -299,56 +316,23 @@ final class SupabaseService: ObservableObject {
         store.setServerContent(clinical: clinical, daily: daily)
     }
 
-    /// Pull all broadcast emergencies (answer-stripped) and turn them into
-    /// `EmergencyCase`s anchored to *this device's* local timezone, so the Home
-    /// "emergency" card appears during its 3-hour window even without a push.
-    /// Only emergencies that haven't expired yet are returned.
-    func fetchActiveEmergencies() async -> [EmergencyCase] {
-        guard isConfigured,
-              let (data, _) = try? await send(method: "POST",
-                  path: "rest/v1/rpc/get_emergencies", body: Data("{}".utf8)),
-              let rows = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return [] }
-
-        var cal = Calendar(identifier: .gregorian)
-        cal.timeZone = .current
-        let now = Date()
-        var out: [EmergencyCase] = []
+    // MARK: - MCQs (every install, on launch)
+    /// Pulls every published MCQ (with answer + explanation, for instant
+    /// feedback) through `get_mcqs`. Authoritative on success.
+    func syncMCQs(into store: ContentStore) async {
+        guard isConfigured else { return }
+        guard let (data, _) = try? await send(method: "POST",
+                path: "rest/v1/rpc/get_mcqs", body: Data("{}".utf8)),
+              let rows = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return }
+        var out: [MCQ] = []
         for row in rows {
-            guard let rowId = row["id"] as? String,
-                  let sendDate = row["send_date"] as? String,
-                  let payload = row["payload"],
+            guard let id = row["id"] as? String, let payload = row["payload"],
                   let pdata = try? JSONSerialization.data(withJSONObject: payload),
-                  var clinicalCase = try? JSONDecoder().decode(CaseDTO.self, from: pdata).toModel("emergency", requireKey: false)
-            else { continue }
-            clinicalCase.remote = RemoteRef(source: "emergency", id: rowId)
-            let parts = sendDate.split(separator: "-").compactMap { Int($0) }
-            guard parts.count == 3 else { continue }
-            var comps = DateComponents()
-            comps.year = parts[0]; comps.month = parts[1]; comps.day = parts[2]
-            comps.hour = (row["local_hour"] as? Int) ?? 0
-            comps.minute = (row["local_minute"] as? Int) ?? 0
-            guard let fireDate = cal.date(from: comps) else { continue }
-            var ec = EmergencyCase(clinicalCase: clinicalCase, fireDate: fireDate)
-            // Use the STABLE server row id (not a fresh UUID each fetch) so the
-            // notification dedup recognises the same emergency across polls —
-            // otherwise it re-alerts every refresh ("constant ringing").
-            if let rid = UUID(uuidString: rowId) { ec.id = rid }
-            if now < ec.expiry { out.append(ec) }   // active or upcoming; drop expired
+                  let p = try? JSONDecoder().decode(MCQPayload.self, from: pdata),
+                  p.options.count == 4 else { continue }
+            out.append(p.toModel(id: id))
         }
-        return out
-    }
-
-    /// Fetch a single emergency case (answer-stripped) by its server id.
-    func fetchEmergencyCase(id: UUID) async -> ClinicalCase? {
-        guard isConfigured,
-              let body = try? JSONSerialization.data(withJSONObject: ["p_id": id.uuidString.lowercased()]),
-              let (data, _) = try? await send(method: "POST", path: "rest/v1/rpc/get_emergency", body: body),
-              let payload = try? JSONSerialization.jsonObject(with: data),
-              !(payload is NSNull),
-              let pdata = try? JSONSerialization.data(withJSONObject: payload) else { return nil }
-        var c = try? JSONDecoder().decode(CaseDTO.self, from: pdata).toModel("emergency", requireKey: false)
-        c?.remote = RemoteRef(source: "emergency", id: id.uuidString.lowercased())
-        return c
+        store.setServerMCQs(out)
     }
 
     // MARK: - Server-side grading
@@ -531,9 +515,6 @@ final class SupabaseService: ObservableObject {
 
     // MARK: - Admin publishing
     private struct OutRow<P: Encodable>: Encodable { let kind: String; let payload: P }
-    private struct EmergRow: Encodable {
-        let payload: CaseDTO; let send_date: String; let local_hour: Int; let local_minute: Int
-    }
 
     // MARK: - Case images (admin uploads a test's result image)
 
@@ -554,6 +535,20 @@ final class SupabaseService: ObservableObject {
         return "\(SupabaseConfig.url)/storage/v1/object/public/\(Self.caseImageBucket)/\(name)"
     }
 
+    /// Upload a guideline PDF and return its public URL — stored on a simulator
+    /// case's `intro.guidelines` so it opens from the debrief. Admin-only; reuses
+    /// the public case-images bucket (anyone reads, only admins write).
+    func uploadGuidelinePDF(_ data: Data) async throws -> String {
+        guard isConfigured else { throw SBError.notConfigured }
+        guard isAdminSignedIn else { throw SBError.notSignedIn }
+        let name = "guideline-\(UUID().uuidString.lowercased()).pdf"
+        _ = try await send(method: "POST",
+                           path: "storage/v1/object/\(Self.caseImageBucket)/\(name)",
+                           body: data, admin: true,
+                           extraHeaders: ["Content-Type": "application/pdf", "x-upsert": "true"])
+        return "\(SupabaseConfig.url)/storage/v1/object/public/\(Self.caseImageBucket)/\(name)"
+    }
+
     /// Publish parsed bulk content to all users. Returns how many items went up.
     @discardableResult
     func publish(_ payload: ImportPayload) async throws -> Int {
@@ -566,28 +561,37 @@ final class SupabaseService: ObservableObject {
         if let d = payload.daily, !d.isEmpty {
             try await insert(d.map { OutRow(kind: "daily", payload: $0) }); count += d.count
         }
-        if let es = payload.emergencies, !es.isEmpty {
-            for e in es {
-                let ec = try e.toModel("emergency")
-                try await broadcastEmergency(case: ec.clinicalCase, on: ec.fireDate)
-            }
-            count += es.count
-        }
         return count
     }
 
-    /// Broadcast an emergency. Stores the target *local* wall-clock time and
-    /// date; the scheduled function delivers it at that local time in every
-    /// user's own timezone.
-    func broadcastEmergency(case clinicalCase: ClinicalCase, on date: Date) async throws {
+    /// Publish MCQs to all users (one `content` row of kind "mcq" each).
+    @discardableResult
+    func publishMCQs(_ mcqs: [MCQ]) async throws -> Int {
         guard isConfigured else { throw SBError.notConfigured }
         guard isAdminSignedIn else { throw SBError.notSignedIn }
-        let dto = CaseDTO(from: clinicalCase)
-        let c = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: date)
-        let sendDate = String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
-        try await insert([EmergRow(payload: dto, send_date: sendDate,
-                                   local_hour: c.hour ?? 0, local_minute: c.minute ?? 0)],
-                         path: "rest/v1/emergencies")
+        guard !mcqs.isEmpty else { return 0 }
+        try await insert(mcqs.map { OutRow(kind: "mcq", payload: MCQPayload($0)) })
+        return mcqs.count
+    }
+
+    /// Every published MCQ (admin view), newest first.
+    func fetchPublishedMCQs() async throws -> [MCQ] {
+        guard isConfigured else { throw SBError.notConfigured }
+        guard isAdminSignedIn else { throw SBError.notSignedIn }
+        let (data, _) = try await send(method: "GET",
+            path: "rest/v1/content?select=id,payload&kind=eq.mcq&order=created_at.desc", admin: true)
+        guard let rows = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return [] }
+        return rows.compactMap { row in
+            guard let id = row["id"] as? String, let payload = row["payload"],
+                  let pdata = try? JSONSerialization.data(withJSONObject: payload),
+                  let p = try? JSONDecoder().decode(MCQPayload.self, from: pdata) else { return nil }
+            return p.toModel(id: id)
+        }
+    }
+
+    /// Save an edited MCQ (e.g. after attaching an image).
+    func updatePublishedMCQ(_ m: MCQ) async throws {
+        try await patch(id: m.id, path: "rest/v1/content", row: OutRow(kind: "mcq", payload: MCQPayload(m)))
     }
 
     private func insert<T: Encodable>(_ rows: [T], path: String = "rest/v1/content") async throws {
@@ -599,10 +603,10 @@ final class SupabaseService: ObservableObject {
     // MARK: - Admin content management (edit / delete published content)
     //
     // The admin signs in as a user listed in public.admins, whose JWT is granted
-    // full access to the content/emergencies tables (the "admin write … for all"
-    // RLS policies). So an admin can read the RAW rows — full payload *with* the
-    // answer key, unlike the answer-stripped get_cases() players use — and PATCH
-    // or DELETE them by id. These power the "Manage published content" screen.
+    // full access to the content table (the "admin write … for all" RLS policies).
+    // So an admin can read the RAW rows — full payload *with* the answer key,
+    // unlike the answer-stripped get_cases() players use — and PATCH or DELETE
+    // them by id. These power the "Manage published content" screen.
 
     /// A published clinical/daily row fetched with its server id, ready to edit.
     struct AdminCaseRow: Identifiable {
@@ -610,13 +614,6 @@ final class SupabaseService: ObservableObject {
         let kind: String          // "clinical" | "daily"
         var clinicalCase: ClinicalCase
         var date: Date?           // daily only — the GMT day it appears on
-    }
-
-    /// A published emergency row with its server id and local fire time.
-    struct AdminEmergencyRow: Identifiable {
-        let id: String
-        var clinicalCase: ClinicalCase
-        var fireDate: Date        // reconstructed from send_date + local_hour/minute
     }
 
     /// Fetch every published clinical & daily case (newest first), with answers.
@@ -646,33 +643,6 @@ final class SupabaseService: ObservableObject {
         return out
     }
 
-    /// Fetch every published emergency (newest first), with answers.
-    func fetchPublishedEmergencies() async throws -> [AdminEmergencyRow] {
-        guard isConfigured else { throw SBError.notConfigured }
-        guard isAdminSignedIn else { throw SBError.notSignedIn }
-        let (data, _) = try await send(method: "GET",
-            path: "rest/v1/emergencies?select=id,payload,send_date,local_hour,local_minute,created_at&order=created_at.desc",
-            admin: true)
-        guard let rows = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return [] }
-        var cal = Calendar(identifier: .gregorian); cal.timeZone = .current
-        var out: [AdminEmergencyRow] = []
-        for row in rows {
-            guard let id = row["id"] as? String,
-                  let sendDate = row["send_date"] as? String,
-                  let payload = row["payload"],
-                  let pdata = try? JSONSerialization.data(withJSONObject: payload),
-                  let c = try? JSONDecoder().decode(CaseDTO.self, from: pdata).toModel("published emergency", requireKey: false)
-            else { continue }
-            let parts = sendDate.split(separator: "-").compactMap { Int($0) }
-            var comps = DateComponents()
-            if parts.count == 3 { comps.year = parts[0]; comps.month = parts[1]; comps.day = parts[2] }
-            comps.hour = (row["local_hour"] as? Int) ?? 0
-            comps.minute = (row["local_minute"] as? Int) ?? 0
-            out.append(AdminEmergencyRow(id: id, clinicalCase: c, fireDate: cal.date(from: comps) ?? Date()))
-        }
-        return out
-    }
-
     func updatePublishedClinical(id: String, case c: ClinicalCase) async throws {
         try await patch(id: id, path: "rest/v1/content",
                         row: OutRow(kind: "clinical", payload: CaseDTO(from: c)))
@@ -685,25 +655,10 @@ final class SupabaseService: ObservableObject {
                                     payload: DailyDTO(date: f.string(from: date), clinicalCase: CaseDTO(from: c))))
     }
 
-    func updatePublishedEmergency(id: String, case c: ClinicalCase, on date: Date) async throws {
-        let comps = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: date)
-        let sendDate = String(format: "%04d-%02d-%02d", comps.year ?? 0, comps.month ?? 0, comps.day ?? 0)
-        try await patch(id: id, path: "rest/v1/emergencies",
-                        row: EmergRow(payload: CaseDTO(from: c), send_date: sendDate,
-                                      local_hour: comps.hour ?? 0, local_minute: comps.minute ?? 0))
-    }
-
     func deletePublishedCase(id: String) async throws {
         guard isConfigured else { throw SBError.notConfigured }
         guard isAdminSignedIn else { throw SBError.notSignedIn }
         _ = try await send(method: "DELETE", path: "rest/v1/content?id=eq.\(id)", admin: true,
-                           extraHeaders: ["Prefer": "return=minimal"])
-    }
-
-    func deletePublishedEmergency(id: String) async throws {
-        guard isConfigured else { throw SBError.notConfigured }
-        guard isAdminSignedIn else { throw SBError.notSignedIn }
-        _ = try await send(method: "DELETE", path: "rest/v1/emergencies?id=eq.\(id)", admin: true,
                            extraHeaders: ["Prefer": "return=minimal"])
     }
 
@@ -713,6 +668,220 @@ final class SupabaseService: ObservableObject {
         let body = try JSONEncoder().encode(row)
         _ = try await send(method: "PATCH", path: "\(path)?id=eq.\(id)", body: body, admin: true,
                            extraHeaders: ["Prefer": "return=minimal"])
+    }
+
+    // MARK: - Simulator case authoring (admin)
+    //
+    // Simulator cases carry ground truth (findings, answers, rubric) that must
+    // NEVER reach a player, so — unlike clinical content — they are authored as
+    // raw JSON straight into `simulator_cases`, which has no public-read policy.
+    // The admin's JWT (a row in public.admins) satisfies the table's admin RLS,
+    // so these read/write the table directly by id/slug.
+
+    /// A simulator case row as the admin sees it: the list-facing metadata plus
+    /// the full authored JSON (with ground truth) for round-trip editing.
+    struct AdminSimCaseRow: Identifiable {
+        let id: String
+        let slug: String
+        let title: String
+        let difficulty: String
+        let isPublished: Bool
+        let json: String       // pretty-printed full row, for the editor
+    }
+
+    /// Every simulator case (published or not), newest first, with ground truth.
+    func fetchSimulatorCasesAdmin() async throws -> [AdminSimCaseRow] {
+        guard isConfigured else { throw SBError.notConfigured }
+        guard isAdminSignedIn else { throw SBError.notSignedIn }
+        let (data, _) = try await send(method: "GET",
+            path: "rest/v1/simulator_cases?select=id,slug,title,difficulty,est_minutes,is_published,intro,truth,rubric&order=created_at.desc",
+            admin: true)
+        guard let rows = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return [] }
+        return rows.compactMap { row in
+            guard let id = row["id"] as? String, let slug = row["slug"] as? String else { return nil }
+            // Present the editable JSON without the server id (it upserts on slug).
+            var editable = row; editable.removeValue(forKey: "id")
+            let pretty = (try? JSONSerialization.data(withJSONObject: editable,
+                              options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]))
+                              .flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+            return AdminSimCaseRow(id: id, slug: slug,
+                                   title: row["title"] as? String ?? "Simulator Case",
+                                   difficulty: row["difficulty"] as? String ?? "Resident",
+                                   isPublished: row["is_published"] as? Bool ?? false,
+                                   json: pretty)
+        }
+    }
+
+    /// Create or update simulator cases from authored JSON. Accepts EITHER a
+    /// single case object OR an array of them (bulk). Upserts on `slug`, so
+    /// re-saving an existing slug edits it in place. Returns how many were saved.
+    @discardableResult
+    func upsertSimulatorCases(json: String) async throws -> Int {
+        guard isConfigured else { throw SBError.notConfigured }
+        guard isAdminSignedIn else { throw SBError.notSignedIn }
+        // Accept a bare object or an array of objects.
+        let parsed = try? JSONSerialization.jsonObject(with: Data(json.utf8))
+        var rows: [[String: Any]]
+        if let arr = parsed as? [[String: Any]] { rows = arr }
+        else if let obj = parsed as? [String: Any] { rows = [obj] }
+        else { throw SBError.badRequest("The JSON must be a case object, or an array of case objects.") }
+        guard !rows.isEmpty else { throw SBError.badRequest("No cases found in the JSON.") }
+        // Validate each and strip any server-managed fields the author left in.
+        var clean: [[String: Any]] = []
+        for var row in rows {
+            guard let slug = (row["slug"] as? String)?.trimmed, !slug.isEmpty else {
+                throw SBError.badRequest("Every case needs a non-empty \"slug\".")
+            }
+            guard let title = row["title"] as? String else {
+                throw SBError.badRequest("Case \"\(slug)\" is missing a \"title\".")
+            }
+            row.removeValue(forKey: "id"); row.removeValue(forKey: "created_at")
+            // Save-time guard: if the title gives away the diagnosis, regenerate a
+            // neutral presentation title so players never see the answer on the card.
+            if let truth = row["truth"] as? [String: Any],
+               let dx = (truth["diagnosis"] as? String) ?? (truth["correctDiagnosis"] as? String),
+               Self.titleLeaksDiagnosis(title: title, diagnosis: dx) {
+                let intro = row["intro"] as? [String: Any]
+                let patient = intro?["patient"] as? [String: Any]
+                if let neutral = try? await neutralTitle(
+                        complaint: (intro?["chief_complaint"] as? String) ?? title,
+                        age: patient?["age"], sex: (patient?["sex"] as? String) ?? "", diagnosis: dx),
+                   !neutral.isEmpty {
+                    row["title"] = neutral
+                }
+            }
+            clean.append(row)
+        }
+        let body = try JSONSerialization.data(withJSONObject: clean)
+        // Upsert on the `slug` unique column (not the primary key) so re-saving an
+        // existing case UPDATES it in place instead of hitting a duplicate-slug 409.
+        _ = try await send(method: "POST", path: "rest/v1/simulator_cases?on_conflict=slug", body: body, admin: true,
+                           extraHeaders: ["Prefer": "resolution=merge-duplicates,return=minimal",
+                                          "Content-Type": "application/json"])
+        return clean.count
+    }
+
+    /// True when the case title contains a significant word from the diagnosis, so
+    /// it would reveal the answer on the player's case card. Diagnosis words of 5+
+    /// letters (minus generic qualifiers like "acute"/"left") are matched against
+    /// the title — e.g. "Acute …Pericarditis" title vs diagnosis "…pericarditis".
+    private static func titleLeaksDiagnosis(title: String, diagnosis: String) -> Bool {
+        let t = " " + title.lowercased() + " "
+        let stop: Set<String> = ["acute", "chronic", "severe", "unspecified", "complicated",
+            "features", "alarm", "suspected", "likely", "onset", "viral", "rapid", "response",
+            "ventricular", "right", "left", "lower", "upper", "sided", "bilateral", "patient",
+            "male", "female", "with", "and", "the", "new"]
+        let tokens = diagnosis.lowercased().split { !$0.isLetter }.map(String.init)
+            .filter { $0.count >= 5 && !stop.contains($0) }
+        return tokens.contains { t.contains($0) }
+    }
+
+    /// Ask the server for a short, neutral presentation title (never the diagnosis).
+    /// Returns "" on any failure so the caller keeps the original title.
+    private func neutralTitle(complaint: String, age: Any?, sex: String, diagnosis: String) async throws -> String {
+        var args: [String: Any] = ["complaint": complaint, "diagnosis": diagnosis, "sex": sex]
+        if let age { args["age"] = age }
+        let body = try JSONSerialization.data(withJSONObject: args)
+        let (data, _) = try await send(method: "POST", path: "functions/v1/simulator-title", body: body, admin: true)
+        if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let t = (obj["title"] as? String)?.trimmed, !t.isEmpty { return t }
+        return ""
+    }
+
+    /// Flip a simulator case between draft and published (players only ever see
+    /// published cases, via get_simulator_cases()).
+    func setSimulatorCasePublished(id: String, published: Bool) async throws {
+        guard isConfigured else { throw SBError.notConfigured }
+        guard isAdminSignedIn else { throw SBError.notSignedIn }
+        let body = try JSONSerialization.data(withJSONObject: ["is_published": published])
+        _ = try await send(method: "PATCH", path: "rest/v1/simulator_cases?id=eq.\(id)", body: body,
+                           admin: true, extraHeaders: ["Prefer": "return=minimal"])
+    }
+
+    func deleteSimulatorCase(id: String) async throws {
+        guard isConfigured else { throw SBError.notConfigured }
+        guard isAdminSignedIn else { throw SBError.notSignedIn }
+        _ = try await send(method: "DELETE", path: "rest/v1/simulator_cases?id=eq.\(id)",
+                           admin: true, extraHeaders: ["Prefer": "return=minimal"])
+    }
+
+    /// Generate a complete simulator case from a short free-text brief, server-side
+    /// (the LLM key never leaves the server; admins only). Returns the case as
+    /// pretty-printed JSON, ready to review in the editor and save. The generator
+    /// never publishes — `is_published` comes back false.
+    func generateSimulatorCase(brief: String, url: String = "", sourceText: String = "",
+                               facts: [String: Any] = [:], difficulty: String?) async throws -> String {
+        guard isConfigured else { throw SBError.notConfigured }
+        guard isAdminSignedIn else { throw SBError.notSignedIn }
+        var args: [String: Any] = [:]
+        if !brief.isEmpty { args["brief"] = brief }
+        if !url.isEmpty { args["url"] = url }
+        if !sourceText.isEmpty { args["source_text"] = sourceText }
+        if !facts.isEmpty { args["facts"] = facts }
+        if let difficulty, !difficulty.isEmpty { args["difficulty"] = difficulty }
+        let body = try JSONSerialization.data(withJSONObject: args)
+        do {
+            let (data, _) = try await send(method: "POST", path: "functions/v1/simulator-author",
+                                           body: body, admin: true)
+            guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let caseObj = obj["case"] else {
+                throw SBError.badRequest("The server didn't return a case.")
+            }
+            let pretty = try JSONSerialization.data(withJSONObject: caseObj,
+                                                    options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
+            return String(data: pretty, encoding: .utf8) ?? "{}"
+        } catch let SBError.http(_, msg) {
+            if let d = msg.data(using: .utf8),
+               let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+               let e = o["error"] as? String { throw SBError.badRequest(e) }
+            throw SBError.badRequest("The case generator had a problem. Please try again.")
+        }
+    }
+
+    // MARK: - AI credits
+
+    /// Reload the balance from `get_my_credits` (also applies the monthly refill).
+    func refreshCredits() async {
+        guard isConfigured, isSignedIn else { credits = nil; return }
+        guard let (data, _) = try? await send(method: "POST", path: "rest/v1/rpc/get_my_credits",
+                                             body: Data("{}".utf8), player: true),
+              let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
+        func num(_ k: String) -> Double { (o[k] as? Double) ?? Double(o[k] as? Int ?? 0) }
+        var end: Date?
+        if let s = o["free_period_end"] as? String {
+            let f = ISO8601DateFormatter()
+            f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            end = f.date(from: s) ?? ISO8601DateFormatter().date(from: s)
+        }
+        credits = CreditBalance(free: num("free"), paid: num("paid"), periodEnd: end,
+                                isPro: o["is_pro"] as? Bool ?? false)
+    }
+
+    /// Apply a new total reported by a metered call, spending free credits first
+    /// (mirrors the server), so the tile updates without another round-trip.
+    func applyCreditTotal(_ total: Double) {
+        guard var c = credits else { Task { await refreshCredits() }; return }
+        let spent = max(0, c.total - total)
+        let fromFree = min(c.free, spent)
+        c.free -= fromFree
+        c.paid = max(0, c.paid - (spent - fromFree))
+        if total > c.total { c.paid += total - c.total }   // a top-up landed meanwhile
+        credits = c
+    }
+
+    /// The server said "insufficient_credits": zero the local balance and raise
+    /// the flag that presents the top-up sheet.
+    func noteInsufficientCredits() {
+        if var c = credits { c.free = 0; c.paid = 0; credits = c }
+        outOfCredits = true
+    }
+
+    /// Whether the player can start something that costs AI credits right now.
+    /// Unknown balance (not loaded yet / offline) is allowed — the server gates.
+    var hasCredits: Bool { credits.map { $0.total > 0 } ?? true }
+
+    private static func isInsufficientCredits(_ code: Int, _ msg: String) -> Bool {
+        code == 402 || msg.contains("insufficient_credits")
     }
 
     // MARK: - AI case tutor (Pro "Ask AI about this case")
@@ -735,10 +904,15 @@ final class SupabaseService: ObservableObject {
             let (data, _) = try await send(method: "POST", path: "functions/v1/ask-ai", body: body, player: true)
             if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                let reply = obj["reply"] as? String, !reply.isEmpty {
+                Task { await refreshCredits() }   // it was charged
                 return reply
             }
             throw SBError.http(0, "The AI returned an empty response. Try again.")
-        } catch let SBError.http(_, msg) {
+        } catch let SBError.http(code, msg) {
+            if Self.isInsufficientCredits(code, msg) {
+                noteInsufficientCredits()
+                throw SBError.http(402, "You're out of Credits. Top up to keep asking Dr. Vix.")
+            }
             // The function replies with { "error": "..." } on failure — surface it.
             if let d = msg.data(using: .utf8),
                let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
@@ -767,6 +941,207 @@ final class SupabaseService: ObservableObject {
             throw SBError.http(0, "Couldn't delete your account. Check your connection and try again.")
         }
         signOutPlayer()
+    }
+
+    // MARK: - Simulator Cases (Pro-only AI voice-patient module)
+    //
+    // All ground truth (findings, results, correct diagnosis, scoring) lives on
+    // the server and is reached only through these gated RPCs / Edge Functions —
+    // the client never holds the answer key. Pro is enforced server-side; a
+    // `pro_required` from the RPC surfaces here as `.proRequired`.
+
+    /// POST a security-definer RPC; detect the server-side Pro gate.
+    private func simRPC(_ name: String, _ args: [String: Any]) async
+        -> (data: Data?, proRequired: Bool, error: String?) {
+        guard isConfigured, isSignedIn else { return (nil, false, "Please sign in to use Simulator Cases.") }
+        let body = (try? JSONSerialization.data(withJSONObject: args)) ?? Data("{}".utf8)
+        do {
+            let (data, _) = try await send(method: "POST", path: "rest/v1/rpc/\(name)", body: body, player: true)
+            return (data, false, nil)
+        } catch let SBError.http(_, msg) {
+            if msg.contains("insufficient_credits") {
+                noteInsufficientCredits()
+                return (nil, false, "insufficient_credits")
+            }
+            // `free_case_used` = the server-side one-free-case limit (a non-Pro user
+            // already completed the free case). Surface it as the Pro gate so the UI
+            // shows the paywall, matching the client-side lock.
+            if msg.contains("pro_required") || msg.contains("free_case_used") { return (nil, true, nil) }
+            if msg.contains("not_your_encounter") || msg.contains("case_not_found") {
+                return (nil, false, "This encounter is no longer available.")
+            }
+            return (nil, false, "The simulator server had a problem. Please try again.")
+        } catch { return (nil, false, "Couldn't reach the server. Check your connection.") }
+    }
+
+    /// Streaming voice turn: POST recorded audio to `simulator-voice` and invoke
+    /// `onFrame` for each NDJSON frame (audio / meta / done / error) as it arrives.
+    /// Throws on transport failure so the caller can fall back to the batch turn.
+    /// Stream a patient voice turn. Supply EITHER recorded `audioBase64` (server does
+    /// STT) OR pre-transcribed `text` (client already did streaming STT → skips server
+    /// STT, the lowest-latency path).
+    func simVoiceStream(encounterId: String, caseId: String, audioBase64: String = "", mime: String = "audio/mp4",
+                        text: String? = nil, sttSeconds: Double = 0,
+                        onFrame: @escaping ([String: Any]) -> Void) async throws {
+        guard isConfigured, isSignedIn,
+              let url = URL(string: "\(SupabaseConfig.url)/functions/v1/simulator-voice") else {
+            throw SBError.notConfigured
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue(SupabaseConfig.anonKey, forHTTPHeaderField: "apikey")
+        req.setValue("Bearer \(userToken ?? SupabaseConfig.anonKey)", forHTTPHeaderField: "Authorization")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        var body: [String: Any] = ["encounter_id": encounterId, "case_id": caseId]
+        if let text, !text.isEmpty {
+            body["text"] = text
+            // Seconds of mic audio streamed to realtime STT for this turn (metered).
+            if sttSeconds > 0 { body["stt_seconds"] = (sttSeconds * 10).rounded() / 10 }
+        }
+        else { body["audio_base64"] = audioBase64; body["mime"] = mime }
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (bytes, resp) = try await URLSession.shared.bytes(for: req)
+        if (resp as? HTTPURLResponse)?.statusCode == 402 {
+            noteInsufficientCredits()
+            throw SBError.http(402, "insufficient_credits")
+        }
+        guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+            throw SBError.http((resp as? HTTPURLResponse)?.statusCode ?? 0, "voice stream failed")
+        }
+        for try await line in bytes.lines {
+            let t = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !t.isEmpty, let d = t.data(using: .utf8),
+                  let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { continue }
+            onFrame(obj)
+        }
+    }
+
+    /// POST an Edge Function (JWT-authenticated); returns the decoded JSON object.
+    private func simFunction(_ name: String, _ args: [String: Any]) async -> (obj: [String: Any]?, error: String?) {
+        guard isConfigured, isSignedIn else { return (nil, "Please sign in.") }
+        let body = (try? JSONSerialization.data(withJSONObject: args)) ?? Data("{}".utf8)
+        do {
+            let (data, _) = try await send(method: "POST", path: "functions/v1/\(name)", body: body, player: true)
+            return (try? JSONSerialization.jsonObject(with: data) as? [String: Any], nil)
+        } catch let SBError.http(code, msg) {
+            if Self.isInsufficientCredits(code, msg) {
+                noteInsufficientCredits()
+                return (nil, "insufficient_credits")
+            }
+            if let d = msg.data(using: .utf8),
+               let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+               let e = o["error"] as? String { return (nil, e) }
+            return (nil, "The simulator server had a problem. Please try again.")
+        } catch { return (nil, "Couldn't reach the server. Check your connection.") }
+    }
+
+    /// Mint an ElevenLabs Scribe v2 Realtime single-use token for client-side
+    /// streaming STT. Returns the token, or (nil, error).
+    func simSttToken(caseId: String? = nil) async -> (token: String?, error: String?) {
+        let r = await simFunction("elevenlabs-stt-token", caseId.map { ["case_id": $0] } ?? [:])
+        return (r.obj?["token"] as? String, r.error)
+    }
+
+    /// Published simulator cases (Pro-gated). Returns raw case dicts for the store to map.
+    func simulatorCases() async -> (cases: [[String: Any]]?, proRequired: Bool, error: String?) {
+        let r = await simRPC("get_simulator_cases", [:])
+        if r.proRequired { return (nil, true, nil) }
+        if let data = r.data, let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] {
+            return (arr, false, nil)
+        }
+        return (nil, false, r.error ?? "Couldn't load simulator cases.")
+    }
+
+    /// Start (or resume) an encounter. Returns the encounter id + safe intro metadata.
+    func simStart(caseId: String) async -> (encounterId: String?, intro: [String: Any]?, proRequired: Bool, error: String?) {
+        let r = await simRPC("sim_start_encounter", ["p_case": caseId])
+        if r.proRequired { return (nil, nil, true, nil) }
+        if let data = r.data, let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let id = o["encounter_id"] as? String {
+            return (id, o["intro"] as? [String: Any], false, nil)
+        }
+        return (nil, nil, false, r.error ?? "Couldn't start the encounter.")
+    }
+
+    func simSetPhase(encounterId: String, phase: String) async {
+        _ = await simRPC("sim_set_phase", ["p_encounter": encounterId, "p_phase": phase])
+    }
+
+    /// Examine one system — returns the predetermined findings (String or object).
+    func simExam(encounterId: String, system: String) async -> (findings: Any?, error: String?) {
+        let r = await simRPC("sim_perform_exam", ["p_encounter": encounterId, "p_system": system])
+        if let data = r.data, let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            return (o["findings"], nil)
+        }
+        return (nil, r.error ?? "Couldn't perform the examination.")
+    }
+
+    func simInvestigation(encounterId: String, key: String) async -> (result: Any?, error: String?) {
+        let r = await simRPC("sim_order_investigation", ["p_encounter": encounterId, "p_key": key])
+        if let data = r.data, let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            return (o["result"], nil)
+        }
+        return (nil, r.error ?? "Couldn't order the investigation.")
+    }
+
+    func simDiagnosis(encounterId: String, choice: String) async -> (correct: Bool?, error: String?) {
+        let r = await simRPC("sim_submit_diagnosis", ["p_encounter": encounterId, "p_choice": choice])
+        if let data = r.data, let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            return (o["correct"] as? Bool, nil)
+        }
+        return (nil, r.error ?? "Couldn't submit the diagnosis.")
+    }
+
+    func simTreatment(encounterId: String, choice: String) async -> (appropriate: Bool?, harmful: Bool?, error: String?) {
+        let r = await simRPC("sim_submit_treatment", ["p_encounter": encounterId, "p_choice": choice])
+        if let data = r.data, let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            return (o["appropriate"] as? Bool, o["harmful"] as? Bool, nil)
+        }
+        return (nil, nil, r.error ?? "Couldn't submit the treatment.")
+    }
+
+    /// Deterministic server-side grade (never client-computed).
+    func simGrade(encounterId: String) async -> (score: [String: Any]?, error: String?) {
+        let r = await simRPC("grade_simulator_encounter", ["p_encounter": encounterId])
+        if let data = r.data, let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            return (o, nil)
+        }
+        return (nil, r.error ?? "Couldn't score the encounter.")
+    }
+
+    /// Generate a small, illustrative image for an imaging result (X-ray/CT/etc.).
+    /// Returns PNG bytes, or nil if generation isn't available. Cost-controlled +
+    /// cached by the caller (generated at most once per result).
+    /// `prompt` is the Investigation Result Engine's structured imageGenerationPrompt
+    /// when present — used verbatim by the server for an accurate illustration.
+    func simInvestigationImage(name: String, result: String, prompt: String? = nil,
+                               caseId: String? = nil, encounterId: String? = nil) async -> Data? {
+        var body: [String: Any] = ["name": name, "result": result]
+        if let prompt, !prompt.isEmpty { body["prompt"] = prompt }
+        if let caseId { body["case_id"] = caseId }            // free case → not charged
+        if let encounterId { body["encounter_id"] = encounterId }
+        let (obj, _) = await simFunction("simulator-image", body)
+        if let b64 = obj?["image_base64"] as? String {
+            Task { await refreshCredits() }   // it was charged
+            return Data(base64Encoded: b64)
+        }
+        return nil
+    }
+
+    /// One turn of the multi-agent Simulation Engine (Orchestrator). `input` is
+    /// `["text": "..."]`, `["action": [...]]`, or `["audio_base64":..., "mime":...]`.
+    /// Returns the Orchestrator's structured `response` object.
+    func simTurn(encounterId: String, caseId: String, input: [String: Any]) async
+        -> (response: [String: Any]?, proRequired: Bool, error: String?) {
+        let (obj, err) = await simFunction("simulator-turn",
+            ["encounter_id": encounterId, "case_id": caseId, "input": input])
+        if err == "pro_required" { return (nil, true, nil) }
+        if let total = (obj?["response"] as? [String: Any])?["credits"] as? [String: Any],
+           let t = (total["total"] as? Double) ?? (total["total"] as? Int).map(Double.init) {
+            applyCreditTotal(t)
+        }
+        if let resp = obj?["response"] as? [String: Any] { return (resp, false, nil) }
+        return (nil, false, err ?? "The simulation hit a problem. Please try again.")
     }
 
     // MARK: - HTTP core

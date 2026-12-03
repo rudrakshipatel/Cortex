@@ -72,17 +72,17 @@ struct PrivacyPolicyView: View {
         InfoPage(title: "Privacy Policy") {
             lastUpdatedLine()
             InfoSection(heading: "Overview",
-                text: "Cortex is a clinical-reasoning training game. This policy explains what we collect, why, and the choices you have. We collect as little as possible and never sell your data.")
+                text: "Curion is a clinical-reasoning training game. This policy explains what we collect, why, and the choices you have. We collect as little as possible and never sell your data.")
             InfoSection(heading: "What we collect",
-                text: "• Account info: if you sign in with Google or Apple, we receive your name and email to identify your account.\n• Gameplay data: your username, XP, streaks, trophies and leaderboard score.\n• Device data: anonymous diagnostics to keep the app stable.")
+                text: "• Account info: if you sign in with Google or Apple, we receive your name and email to identify your account.\n• Gameplay data: your username, case scores and progress.\n• Device data: anonymous diagnostics to keep the app stable.")
             InfoSection(heading: "How we use it",
-                text: "To run your account, save your progress, show leaderboards, deliver reminders and emergency cases you opt into, and improve the app. We do not use your data for advertising.")
+                text: "To run your account, save your progress, show leaderboards, deliver reminders you opt into, and improve the app. We do not use your data for advertising.")
             InfoSection(heading: "Storage & security",
                 text: "Data is stored on Supabase, an encrypted cloud backend. Subscriptions are processed by Apple — we never see your card details. Sign-in is handled by Apple and Google; we never see your password.")
             InfoSection(heading: "Your choices",
                 text: "You can edit your display name, turn off notifications in iOS Settings, sign out at any time, or request deletion of your account and data by emailing us.")
             InfoSection(heading: "Medical disclaimer",
-                text: "Cortex is for education and entertainment only. Nothing in the app is medical advice and it must never be used to diagnose or treat a real patient.")
+                text: "Curion is for education and entertainment only. Nothing in the app is medical advice and it must never be used to diagnose or treat a real patient.")
             InfoSection(heading: "Contact",
                 text: "Questions about your privacy? Email \(supportEmail).")
         }
@@ -96,17 +96,17 @@ struct TermsOfUseView: View {
         InfoPage(title: "Terms of Use") {
             lastUpdatedLine()
             InfoSection(heading: "Acceptance",
-                text: "By using Cortex you agree to these terms. If you do not agree, please don't use the app.")
+                text: "By using Curion you agree to these terms. If you do not agree, please don't use the app.")
             InfoSection(heading: "The service",
-                text: "Cortex is an educational clinical-reasoning game. Cases, diagnoses and treatments are simplified for training and are not a substitute for professional medical judgment, advice, diagnosis or treatment.")
+                text: "Curion is an educational clinical-reasoning game. Cases, diagnoses and treatments are simplified for training and are not a substitute for professional medical judgment, advice, diagnosis or treatment.")
             InfoSection(heading: "Your account",
                 text: "You're responsible for activity on your account and for keeping your sign-in secure. Don't impersonate others or upload offensive content to your profile or username.")
             InfoSection(heading: "Subscriptions",
-                text: "Cortex Pro is an auto-renewing subscription billed through your Apple ID. It renews unless cancelled at least 24 hours before the period ends. Free trials, if offered, convert to a paid subscription unless cancelled before the trial ends. Manage or cancel anytime in iOS Settings ▸ Apple ID ▸ Subscriptions.")
+                text: "Curion Pro is an auto-renewing subscription billed through your Apple ID. It renews unless cancelled at least 24 hours before the period ends. Free trials, if offered, convert to a paid subscription unless cancelled before the trial ends. Manage or cancel anytime in iOS Settings ▸ Apple ID ▸ Subscriptions.")
             InfoSection(heading: "Acceptable use",
                 text: "Don't reverse-engineer, abuse, or attempt to disrupt the service, and don't use it for any unlawful purpose.")
             InfoSection(heading: "No warranty",
-                text: "Cortex is provided \u{201C}as is\u{201D} without warranties of any kind. We are not liable for any clinical decision made in reliance on the app — it is a learning tool, not a medical device.")
+                text: "Curion is provided \u{201C}as is\u{201D} without warranties of any kind. We are not liable for any clinical decision made in reliance on the app — it is a learning tool, not a medical device.")
             InfoSection(heading: "Changes",
                 text: "We may update these terms as the app evolves. Continued use after an update means you accept the revised terms.")
             InfoSection(heading: "Contact",
@@ -119,20 +119,24 @@ struct TermsOfUseView: View {
 
 struct FAQsView: View {
     private let faqs: [(String, String)] = [
-        ("What is Cortex?",
-         "Cortex is a game that trains clinical reasoning. You work up patient cases — order tests, reach a diagnosis, choose treatment — and earn XP, coins and trophies."),
-        ("How is my XP scored?",
-         "Each case is worth up to 100 XP. You earn the full 100 only for a flawless workup; your score reflects how accurate your tests, diagnosis and treatment were."),
-        ("How does energy work?",
-         "Energy slowly refills over time — a little every minute, up to a full bar of 100. Each random/practice case costs 50 energy (about two on a full bar). With Pro, cases cost only 12 energy — roughly four times as many. Daily and Emergency cases are always free."),
-        ("What are streaks?",
-         "Play at least one case a day to keep your streak alive. Hitting milestone streaks rewards bonus coins, and a Streak Freeze from the shop can protect you on a day you miss."),
-        ("What do coins do?",
-         "Coins are earned by solving cases and hitting streak milestones. Spend them in the shop — for example on Streak Freezes."),
-        ("What is Cortex Pro?",
-         "Pro unlocks the full experience. It's an auto-renewing subscription through your Apple ID and may include a free trial. You can cancel anytime in iOS Settings."),
-        ("What are emergency cases?",
-         "Occasionally a time-sensitive \u{201C}emergency\u{201D} case appears for a few hours. Solve it while it's live for a special challenge."),
+        ("What is Curion?",
+         "Curion is a game that trains clinical reasoning. You work up patient cases — take a history, examine, order tests, reach a diagnosis, choose treatment — and get a score for every case."),
+        ("How is my score calculated?",
+         "Every case is scored out of 100. You get the full 100 only for a flawless workup; your score reflects how accurate your history, tests, diagnosis and treatment were. Simulator cases also get a grade from A to F."),
+        ("What is the pass mark?",
+         "Simulator cases pass at 20 out of 100; practice cases pass at 40. At or above the pass mark the case counts as solved: its score is added to your lifetime score and your case count. Below it the case stays unsolved and nothing is added, so you can try it again."),
+        ("What is my average score?",
+         "Your lifetime score divided by the number of cases you've solved. It's shown on the Me page as a line chart that updates after every solved case."),
+        ("Do MCQs count towards my score?",
+         "No — MCQs are free for everyone and are just for practice. Answer one wrong and it comes back after 15–20 more questions; answer it right and it won't appear in the random set again (you can still open it from its topic)."),
+        ("What is Curion Pro?",
+         "Pro unlocks the full experience, including 100 Credits every month. It's an auto-renewing subscription through your Apple ID and may include a free trial. You can cancel anytime in iOS Settings."),
+        ("What are Credits?",
+         "Credits pay for the AI in Curion: talking with simulator patients, test results and imaging, debriefs and Ask Dr. Vix. Each action uses credits based on what it actually costs to run. Your balance is shown at the top left of the screen."),
+        ("How do I get credits?",
+         "Pro (monthly or yearly) includes 100 free credits every month. They refill to 100 each month and don't carry over. If you run out, you can buy a top-up of 50, 100 or 200 credits. Top-up credits never expire, and your monthly credits are always used first."),
+        ("Does the free simulator case use credits?",
+         "No. Everyone's one free simulator case is free, no credits needed."),
         ("How do I report a problem?",
          "Use \u{201C}Facing a Problem? Contact Us\u{201D} on the Me page, or email \(supportEmail).")
     ]
@@ -181,7 +185,7 @@ struct SupportView: View {
     @Environment(\.openURL) private var openURL
 
     private var mailURL: URL? {
-        let subject = "Cortex Support".addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
+        let subject = "Curion Support".addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
         return URL(string: "mailto:\(supportEmail)?subject=\(subject)")
     }
 

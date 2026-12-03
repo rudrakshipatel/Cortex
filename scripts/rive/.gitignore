@@ -1,0 +1,25 @@
+node_modules/
+package-lock.json
+# build intermediates
+alpha.raw
+meta*.json
+!registry.json
+vix_crop.png
+vix_lite.png
+vixw_crop.png
+vixw_lite.png
+vixc_crop.png
+vixc_lite.png
+confetti_colors.json
+rive-runtime/
+grid.png
+overlay.png
+*.riv
+vixt_crop.png
+vixt_lite.png
+vixa_crop.png
+vixa_lite.png
+vixk_crop.png
+vixk_lite.png
+vixw2_crop.png
+vixw2_lite.png

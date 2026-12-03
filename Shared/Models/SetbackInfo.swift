@@ -33,7 +33,7 @@ struct SetbackInfo: Identifiable {
             kind: .demoted,
             title: dropped ? "Demoted" : "In the Drop Zone",
             message: dropped
-                ? "You slipped down to the \(league.name) League this week. Shake it off — earn XP from cases and climb straight back up."
+                ? "You slipped down to the \(league.name) League this week. Shake it off — earn score from cases and climb straight back up."
                 : "You finished in the drop zone but held on in \(league.name). Push harder this week to climb back to safety.",
             badgeIcon: "arrow.down.circle.fill",
             tint: league.color)

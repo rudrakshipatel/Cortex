@@ -14,10 +14,10 @@ schema in the correct order:
 
 | Part | What it adds |
 |------|--------------|
-| Core tables | `devices`, `content`, `emergencies`, `admins`, RLS, `register_device` |
+| Core tables | `devices`, `content`, `admins`, RLS, `register_device` |
 | Daily cases | lets you publish **daily** cases |
 | Leaderboard | global leaderboard (`submit_score`, `get_leaderboard`) |
-| Server grading | answer-stripped feeds (`get_cases`/`get_emergencies`) + `grade_case`; **locks `content`/`emergencies` to anon** |
+| Server grading | answer-stripped feed (`get_cases`) + `grade_case`; **locks `content` to anon** |
 | Profiles | per-account cloud-synced game state (XP, coins, streak…) |
 | Leagues | real weekly leagues, rooms of ≤30 (`report_league`, `get_league`) |
 
@@ -71,29 +71,7 @@ Then set the **Magic Link** template body to include `{{ .Token }}` so the
 
 ---
 
-## 5. Emergency push (optional — for alerts when the app is closed)
-
-In-app emergency cards + local notifications already work once the player has
-opened the app. To push to users who **haven't** opened it, deploy the server
-sender:
-
-1. **Deploy the function:**
-   ```bash
-   supabase functions deploy send-emergency
-   ```
-2. **Set its secrets** (APNs — never commit these):
-   ```bash
-   supabase secrets set APNS_KEY_P8="$(cat AuthKey_XXXX.p8)" \
-     APNS_KEY_ID=XXXXXXXXXX APNS_TEAM_ID=XXXXXXXXXX \
-     APNS_BUNDLE_ID=com.docriddles.cortex APNS_SANDBOX=true
-   ```
-3. **Schedule it every minute** — edit [`cron.sql`](cron.sql), paste your
-   **`service_role` key** (Supabase ▸ Settings ▸ API) in place of
-   `<SERVICE_ROLE_KEY>`, and run it. **Do not commit the real key.**
-
----
-
-## 6. App-side config (already in the repo)
+## 5. App-side config (already in the repo)
 
 - [`Shared/Backend/SupabaseConfig.swift`](../Shared/Backend/SupabaseConfig.swift)
   — project URL + **anon** key (public, safe to ship).

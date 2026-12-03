@@ -78,60 +78,23 @@ enum Seed {
         xpReward: 22
     )
 
-    /// A ready-made emergency used by the admin "Trigger test emergency" button.
-    static let demoEmergency = ClinicalCase(
-        specialty: "Emergency Medicine",
-        patientName: "Test Patient",
-        gender: "Male",
-        age: "54 Y",
-        chiefComplaint: "Crushing central chest pain, sweating and short of breath",
-        infoCards: [
-            InfoCard(title: "Basic Info & Chief Complaint",
-                     bullets: ["54-year-old male", "Sudden crushing chest pain", "Diaphoretic and clammy"],
-                     mentor: "Acute chest pain with autonomic features — think acute coronary syndrome."),
-            InfoCard(title: "Physical Examination",
-                     bullets: ["BP 92/60 mmHg", "HR 112, irregular", "Cool peripheries"],
-                     mentor: "Hypotension with tachycardia points to a large infarct.")
-        ],
-        tests: [
-            TestOption(category: "Cardiac", name: "12-lead ECG", result: "ST elevation in V1–V4",
-                       helpful: true, mentor: "Anterior STEMI."),
-            TestOption(category: "Cardiac", name: "Troponin", result: "Markedly raised",
-                       helpful: true, mentor: "Confirms myocardial injury.")
-        ],
-        diagnosisQuestion: "Most likely diagnosis?",
-        diagnoses: [
-            DiagnosisOption(name: "Anterior STEMI", correct: true),
-            DiagnosisOption(name: "Pericarditis", correct: false),
-            DiagnosisOption(name: "Panic attack", correct: false)
-        ],
-        treatments: [
-            TreatmentOption(category: "Reperfusion", name: "Primary PCI", appropriate: true),
-            TreatmentOption(category: "Antiplatelet", name: "Aspirin + ticagrelor", appropriate: true),
-            TreatmentOption(category: "Other", name: "Discharge home", appropriate: false)
-        ],
-        outcomeTitle: "Crisis managed!",
-        outcomeBody: "An anterior STEMI needs emergent reperfusion — primary PCI is the gold standard.",
-        xpReward: 40
-    )
-
-    // MARK: Departments shown on Home
+    // MARK: Departments shown in Practice
     //
     // No default cases ship with the app — Clinical mode is
     // populated entirely from admin-uploaded / server-synced content
-    // (see ContentStore). Kept as an empty list so HomeView still compiles.
+    // (see ContentStore). Kept as an empty list so the views still compile.
     static let departments: [Department] = []
 
     // MARK: Skill ranks (one per 10 levels: 1–10, 11–20, … up to 71–80+)
     static let skillRanks: [SkillRank] = [
-        SkillRank(name: "Medical Student",  subtitle: "Every expert was once here.",             icon: "graduationcap.fill",  color: Color(hex: 0xF08AB0)),
+        SkillRank(name: "Medical Student",  subtitle: "Every expert was once here.",             icon: "graduationcap.fill",  color: CX.tomato),
         SkillRank(name: "Intern",           subtitle: "Stepping up to real action.",            icon: "stethoscope",         color: CX.teal),
-        SkillRank(name: "Resident",         subtitle: "Rising fast through clinical chaos.",     icon: "cross.case.fill",     color: Color(hex: 0x5AA9E6)),
+        SkillRank(name: "Resident",         subtitle: "Rising fast through clinical chaos.",     icon: "cross.case.fill",     color: CX.blue),
         SkillRank(name: "Medical Fellow",   subtitle: "Specialization starts, intensity rises.", icon: "books.vertical.fill", color: CX.navySoft),
         SkillRank(name: "Consultant",       subtitle: "You call the final shots.",              icon: "star.circle.fill",    color: CX.gold),
-        SkillRank(name: "Specialist",       subtitle: "Expertise isn't optional anymore.",       icon: "rosette",             color: Color(hex: 0x7FD8E8)),
-        SkillRank(name: "Senior Specialist",subtitle: "Rare air, rare talent.",                 icon: "medal.fill",          color: Color(hex: 0x9B7BE0)),
-        SkillRank(name: "Super Specialist", subtitle: "Legends are made up here.",              icon: "crown.fill",          color: Color(hex: 0xE0A23C)),
+        SkillRank(name: "Specialist",       subtitle: "Expertise isn't optional anymore.",       icon: "rosette",             color: Color(hex: 0x4F8E8B)),
+        SkillRank(name: "Senior Specialist",subtitle: "Rare air, rare talent.",                 icon: "medal.fill",          color: Color(hex: 0x7A4E7E)),
+        SkillRank(name: "Super Specialist", subtitle: "Legends are made up here.",              icon: "crown.fill",          color: Color(hex: 0xC9862A)),
     ]
 
     /// Skill title for a given level (every 10 levels advances the rank).

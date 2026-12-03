@@ -15,20 +15,6 @@ struct DailyCase: Identifiable, Codable {
     }
 }
 
-/// A case pushed to users as an "emergency" at a scheduled date & local time.
-struct EmergencyCase: Identifiable, Codable {
-    var id = UUID()
-    var clinicalCase: ClinicalCase
-    var fireDate: Date
-
-    var timeLabel: String { fireDate.formatted(date: .abbreviated, time: .shortened) }
-
-    /// An emergency is only live for 3 hours after it fires, then it vanishes.
-    static let activeWindow: TimeInterval = 3 * 3600
-    var expiry: Date { fireDate.addingTimeInterval(Self.activeWindow) }
-    var isActive: Bool { let now = Date(); return now >= fireDate && now < expiry }
-}
-
 // MARK: - Content store (local JSON persistence)
 
 /// Holds everything the admin uploads and persists it to a JSON file in the
@@ -39,13 +25,17 @@ final class ContentStore: ObservableObject {
     @Published private(set) var clinicalCases: [ClinicalCase] = []
     /// Daily cases, each pinned to a calendar day.
     @Published private(set) var dailyCases: [DailyCase] = []
-    @Published private(set) var emergencies: [EmergencyCase] = []
+    /// Published MCQs (synced from the server via `get_mcqs`).
+    @Published private(set) var mcqs: [MCQ] = []
 
     private struct Payload: Codable {
         var clinical: [ClinicalCase] = []
         var daily: [DailyCase] = []
-        var emergencies: [EmergencyCase] = []
+        var mcqs: [MCQ]? = nil     // optional so older cache files still decode
     }
+
+    /// Mirror the server's MCQs exactly (call only after a successful fetch).
+    func setServerMCQs(_ fresh: [MCQ]) { mcqs = fresh; save() }
 
     /// The case scheduled for a given GMT day, if any.
     func dailyCase(forDay day: Int) -> ClinicalCase? {
@@ -53,14 +43,13 @@ final class ContentStore: ObservableObject {
     }
 
     /// Find a case by its **server** id — the id a shared link carries. Searches
-    /// everything already downloaded (clinical, daily and emergency); returns nil
-    /// if this device hasn't got that case yet, so the caller can fetch it.
+    /// everything already downloaded (clinical and daily); returns nil if this
+    /// device hasn't got that case yet, so the caller can fetch it.
     func clinicalCase(serverId id: String) -> ClinicalCase? {
         let wanted = id.lowercased()
         func matches(_ c: ClinicalCase) -> Bool { c.remote?.id.lowercased() == wanted }
         if let c = clinicalCases.first(where: matches) { return c }
-        if let c = dailyCases.map(\.clinicalCase).first(where: matches) { return c }
-        return emergencies.map(\.clinicalCase).first(where: matches)
+        return dailyCases.map(\.clinicalCase).first(where: matches)
     }
 
     private let fileURL: URL = {
@@ -78,34 +67,6 @@ final class ContentStore: ObservableObject {
     func addDaily(_ d: DailyCase) { dailyCases.insert(d, at: 0); save() }
     func deleteDaily(_ d: DailyCase) { dailyCases.removeAll { $0.id == d.id }; save() }
     func updateDaily(_ d: DailyCase) { if let i = dailyCases.firstIndex(where: { $0.id == d.id }) { dailyCases[i] = d; save() } }
-
-    // MARK: Emergencies
-    func emergency(id: UUID) -> EmergencyCase? { emergencies.first { $0.id == id } }
-
-    /// Replace the live emergencies with the ones pulled from the server (player
-    /// side). These drive the Home "emergency" card; locally-scheduled ones (admin
-    /// authoring) keep their own notifications and are left untouched here.
-    func setServerEmergencies(_ list: [EmergencyCase]) {
-        emergencies = list
-        save()
-    }
-
-    /// Schedule an emergency from a fully-built clinical case (same authoring
-    /// format as a regular clinical case) and fire a local notification at `date`.
-    @discardableResult
-    func scheduleEmergency(case clinicalCase: ClinicalCase, at date: Date) -> EmergencyCase {
-        let ec = EmergencyCase(clinicalCase: clinicalCase, fireDate: date)
-        emergencies.insert(ec, at: 0)
-        save()
-        NotificationManager.shared.scheduleEmergency(id: ec.id, at: date)
-        return ec
-    }
-
-    func cancelEmergency(_ ec: EmergencyCase) {
-        NotificationManager.shared.cancel(id: ec.id)
-        emergencies.removeAll { $0.id == ec.id }
-        save()
-    }
 
     // MARK: Server sync (authoritative)
 
@@ -154,17 +115,12 @@ final class ContentStore: ObservableObject {
             .map { try $0.element.toModel("Clinical case #\($0.offset + 1)") }
         let newDaily = try (payload.daily ?? []).enumerated()
             .map { try $0.element.toModel("Daily case #\($0.offset + 1)") }
-        let newEmergencies = try (payload.emergencies ?? []).enumerated()
-            .map { try $0.element.toModel("Emergency case #\($0.offset + 1)") }
 
-        let summary = ImportSummary(clinical: newCases.count, daily: newDaily.count,
-                                    emergencies: newEmergencies.count)
+        let summary = ImportSummary(clinical: newCases.count, daily: newDaily.count)
         guard summary.total > 0 else { throw ImportError.nothing }
 
         clinicalCases.insert(contentsOf: newCases, at: 0)
         dailyCases.insert(contentsOf: newDaily, at: 0)
-        // Each emergency fires at its sendAt time and stays live for 3 hours.
-        for ec in newEmergencies { _ = scheduleEmergency(case: ec.clinicalCase, at: ec.fireDate) }
         save()
         return summary
     }
@@ -175,11 +131,11 @@ final class ContentStore: ObservableObject {
               let payload = try? JSONDecoder().decode(Payload.self, from: data) else { return }
         clinicalCases = payload.clinical
         dailyCases = payload.daily
-        emergencies = payload.emergencies
+        mcqs = payload.mcqs ?? []
     }
 
     private func save() {
-        let payload = Payload(clinical: clinicalCases, daily: dailyCases, emergencies: emergencies)
+        let payload = Payload(clinical: clinicalCases, daily: dailyCases, mcqs: mcqs)
         guard let data = try? JSONEncoder().encode(payload) else { return }
         try? data.write(to: fileURL, options: .atomic)
     }

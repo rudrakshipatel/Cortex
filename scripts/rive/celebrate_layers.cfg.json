@@ -1,0 +1,118 @@
+{
+ "src": "vix-confetti.png",
+ "out_prefix": "celebrate",
+ "limbs": [
+  {
+   "joints": [
+    [
+     338,
+     695
+    ],
+    [
+     290,
+     600
+    ],
+    [
+     238,
+     500
+    ]
+   ],
+   "shoulder_overlap": 999,
+   "seam_overlap": 22,
+   "segments": [
+    {
+     "name": "cannon",
+     "r": 58,
+     "z": 15
+    },
+    {
+     "name": "cannon",
+     "r": 96,
+     "z": 15,
+     "tipextend": 20
+    }
+   ]
+  },
+  {
+   "joints": [
+    [
+     480,
+     655
+    ],
+    [
+     412,
+     678
+    ],
+    [
+     338,
+     695
+    ],
+    [
+     362,
+     722
+    ]
+   ],
+   "shoulder_overlap": 26,
+   "seam_overlap": 30,
+   "segments": [
+    {
+     "name": "armCanA",
+     "r": 88,
+     "z": 20
+    },
+    {
+     "name": "armCanF",
+     "r": 80,
+     "z": 30
+    },
+    {
+     "name": "armCanP",
+     "r": 70,
+     "z": 40,
+     "tipextend": 22
+    }
+   ]
+  },
+  {
+   "joints": [
+    [
+     762,
+     652
+    ],
+    [
+     852,
+     600
+    ],
+    [
+     906,
+     556
+    ],
+    [
+     986,
+     478
+    ]
+   ],
+   "shoulder_overlap": 26,
+   "seam_overlap": 30,
+   "segments": [
+    {
+     "name": "armCelA",
+     "r": 86,
+     "z": 20
+    },
+    {
+     "name": "armCelF",
+     "r": 78,
+     "z": 30
+    },
+    {
+     "name": "armCelP",
+     "r": 92,
+     "z": 50,
+     "tipextend": 28
+    }
+   ]
+  }
+ ],
+ "feather": 2.4
+}

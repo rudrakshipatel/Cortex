@@ -1,0 +1,73 @@
+{
+ "src": "vix-writing.png",
+ "size": [
+  1024,
+  1024
+ ],
+ "body": "write_body.png",
+ "layers": [
+  {
+   "name": "armWrite",
+   "file": "write_armWrite.png",
+   "z": 10,
+   "crop": [
+    317,
+    484,
+    467,
+    661
+   ],
+   "w": 150,
+   "h": 177,
+   "pivot": [
+    400.0,
+    540.0
+   ],
+   "tip": [
+    350.0,
+    575.0
+   ]
+  },
+  {
+   "name": "armFore",
+   "file": "write_armFore.png",
+   "z": 20,
+   "crop": [
+    262,
+    535,
+    420,
+    669
+   ],
+   "w": 158,
+   "h": 134,
+   "pivot": [
+    350.0,
+    575.0
+   ],
+   "tip": [
+    320.0,
+    596.0
+   ]
+  },
+  {
+   "name": "armPaw",
+   "file": "write_armPaw.png",
+   "z": 30,
+   "crop": [
+    244,
+    421,
+    406,
+    697
+   ],
+   "w": 162,
+   "h": 276,
+   "pivot": [
+    320.0,
+    596.0
+   ],
+   "tip": [
+    352.0,
+    520.0
+   ]
+  }
+ ]
+}

@@ -1,0 +1,69 @@
+{
+ "src": "vix-tailwag.png",
+ "out_prefix": "tailwag",
+ "limbs": [
+  {
+   "joints": [
+    [
+     280,
+     500
+    ],
+    [
+     332,
+     604
+    ],
+    [
+     402,
+     788
+    ]
+   ],
+   "shoulder_overlap": 999,
+   "seam_overlap": 20,
+   "segments": [
+    {
+     "name": "magGlass",
+     "r": 130,
+     "z": 10
+    },
+    {
+     "name": "magGlass",
+     "r": 36,
+     "z": 10,
+     "tipextend": 14
+    }
+   ]
+  },
+  {
+   "joints": [
+    [
+     478,
+     684
+    ],
+    [
+     366,
+     700
+    ],
+    [
+     390,
+     736
+    ]
+   ],
+   "shoulder_overlap": 24,
+   "seam_overlap": 30,
+   "segments": [
+    {
+     "name": "magArm",
+     "r": 80,
+     "z": 20
+    },
+    {
+     "name": "magArm",
+     "r": 66,
+     "z": 40,
+     "tipextend": 26
+    }
+   ]
+  }
+ ],
+ "feather": 2.4
+}

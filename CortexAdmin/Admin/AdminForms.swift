@@ -76,8 +76,8 @@ struct DailyCaseForm: View {
 
 // MARK: - Shared case editor
 
-/// A reusable form that edits a `CaseDraft`. Used by both the clinical-case and
-/// emergency forms so the full case-authoring UI lives in one place.
+/// A reusable form that edits a `CaseDraft`. Used by the case-authoring forms so
+/// the full case-authoring UI lives in one place.
 struct CaseEditor<Header: View>: View {
     @Binding var draft: CaseDraft
     @ViewBuilder var header: Header
@@ -168,7 +168,7 @@ struct CaseEditor<Header: View>: View {
                         remove: { if !draft.examCard.groups.isEmpty { draft.examCard.groups.removeLast() } })
 
             ForEach($draft.tests) { $t in
-                Section("Test") {
+                Section("Test \((draft.tests.firstIndex { $0.id == t.id } ?? 0) + 1)") {
                     TextField("Category (e.g. Hematology)", text: $t.category)
                     TextField("Test name", text: $t.name)
                     TextField("Result — one line per finding", text: $t.result, axis: .vertical).lineLimit(1...6)
@@ -177,13 +177,18 @@ struct CaseEditor<Header: View>: View {
                     TextField("Status tag (e.g. COPD/Emphysema Distractor)", text: $t.tag)
                     TextField("Why this test was (in)appropriate", text: $t.rationale, axis: .vertical).lineLimit(1...4)
                     ResultImagePicker(imageURL: $t.imageURL)
+                    // Deletes by identity, so any test can go — not just the last.
+                    Button(role: .destructive) {
+                        draft.tests.removeAll { $0.id == t.id }
+                    } label: { Label("Remove this test", systemImage: "trash") }
+                        .disabled(draft.tests.count <= 1)
                 }
             }
             addRemoveRow("test", count: draft.tests.count,
                          add: { draft.tests.append(.init()) },
                          remove: { if draft.tests.count > 1 { draft.tests.removeLast() } })
 
-            Section("Diagnosis · tap the circle to mark the correct one") {
+            Section("Diagnosis · tap the circle to mark the correct one · swipe a row to delete") {
                 TextField("Diagnosis question", text: $draft.diagnosisQuestion, axis: .vertical).lineLimit(1...3)
                 ForEach(draft.diagnoses.indices, id: \.self) { i in
                     HStack(alignment: .top, spacing: 10) {
@@ -202,12 +207,17 @@ struct CaseEditor<Header: View>: View {
                     }
                     .padding(.vertical, 2)
                 }
+                // Swipe any row away, not just the last. Keeps the 2-diagnosis floor.
+                .onDelete { offsets in
+                    guard draft.diagnoses.count - offsets.count >= 2 else { return }
+                    draft.diagnoses.remove(atOffsets: offsets)
+                }
             }
             addRemoveRow("diagnosis", count: draft.diagnoses.count,
                          add: { draft.diagnoses.append(.init()) },
                          remove: { if draft.diagnoses.count > 2 { draft.diagnoses.removeLast() } })
 
-            Section("Treatment · tap the circle to mark the appropriate ones") {
+            Section("Treatment · tap the circle to mark the appropriate ones · swipe a row to delete") {
                 ForEach(draft.treatments.indices, id: \.self) { i in
                     HStack(alignment: .top, spacing: 10) {
                         Button { draft.treatments[i].appropriate.toggle() } label: {
@@ -230,6 +240,11 @@ struct CaseEditor<Header: View>: View {
                     }
                     .padding(.vertical, 2)
                 }
+                // Swipe any row away, not just the last. Keeps at least one treatment.
+                .onDelete { offsets in
+                    guard draft.treatments.count - offsets.count >= 1 else { return }
+                    draft.treatments.remove(atOffsets: offsets)
+                }
             }
             addRemoveRow("treatment", count: draft.treatments.count,
                          add: { draft.treatments.append(.init()) },
@@ -250,9 +265,12 @@ struct CaseEditor<Header: View>: View {
             }
 
             ForEach($draft.pearls) { $p in
-                Section("Clinical Pearl") {
+                Section("Clinical Pearl \((draft.pearls.firstIndex { $0.id == p.id } ?? 0) + 1)") {
                     TextField("Pearl title (the button)", text: $p.title)
                     TextField("What it opens", text: $p.body, axis: .vertical).lineLimit(2...8)
+                    Button(role: .destructive) {
+                        draft.pearls.removeAll { $0.id == p.id }
+                    } label: { Label("Remove this pearl", systemImage: "trash") }
                 }
             }
             addRemoveRow("pearl", count: draft.pearls.count,
@@ -266,9 +284,12 @@ struct CaseEditor<Header: View>: View {
     @ViewBuilder private func groupEditor(_ noun: String, _ groups: Binding<[InfoGroupDraft]>,
                                           add: @escaping () -> Void, remove: @escaping () -> Void) -> some View {
         ForEach(groups) { $g in
-            Section(noun) {
+            Section("\(noun) \((groups.wrappedValue.firstIndex { $0.id == g.id } ?? 0) + 1)") {
                 TextField("Heading (e.g. Respiratory)", text: $g.system)
                 TextField("Findings — one per line", text: $g.findingsText, axis: .vertical).lineLimit(2...8)
+                Button(role: .destructive) {
+                    groups.wrappedValue.removeAll { $0.id == g.id }
+                } label: { Label("Remove this \(noun.lowercased())", systemImage: "trash") }
             }
         }
         addRemoveRow(noun.lowercased(), count: groups.wrappedValue.count, add: add, remove: remove)
@@ -477,6 +498,8 @@ struct CaseDraft {
 /// editable by hand too, for an image hosted elsewhere.
 struct ResultImagePicker: View {
     @Binding var imageURL: String
+    /// Button label when no image is attached yet.
+    var title: String = "Attach result image"
     @EnvironmentObject private var sb: SupabaseService
     @State private var picked: PhotosPickerItem?
     @State private var uploading = false
@@ -486,7 +509,7 @@ struct ResultImagePicker: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 PhotosPicker(selection: $picked, matching: .images) {
-                    Label(imageURL.trimmed.isEmpty ? "Attach result image" : "Replace image",
+                    Label(imageURL.trimmed.isEmpty ? title : "Replace image",
                           systemImage: "photo.badge.plus")
                 }
                 .disabled(uploading || !sb.isAdminSignedIn)

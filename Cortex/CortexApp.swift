@@ -11,6 +11,11 @@ struct CortexApp: App {
     @StateObject private var storeManager = StoreManager()
     @Environment(\.scenePhase) private var scenePhase
 
+    init() {
+        // Boot PostHog analytics (no-op until a real phc_… key is set).
+        Analytics.start()
+    }
+
     var body: some Scene {
         WindowGroup {
             RootView()
@@ -19,19 +24,13 @@ struct CortexApp: App {
                 .environmentObject(notif)
                 .environmentObject(storeManager)
                 .environmentObject(SupabaseService.shared)
-                .tint(CX.orange)
+                .tint(CX.ink)
                 // Refill Energy (and roll the league) whenever the app comes to the
                 // foreground, so a new GMT day restores energy even if the app was
                 // left open or backgrounded across midnight.
                 .onChange(of: scenePhase) { _, phase in
                     if phase == .active {
                         app.refreshForNewDay()
-                        Task {
-                            // Refresh the Home emergency card. The alert itself is
-                            // delivered by the server push (works when killed/closed),
-                            // so we don't fire a local notification here.
-                            store.setServerEmergencies(await SupabaseService.shared.fetchActiveEmergencies())
-                        }
                     } else {
                         // Persist this account's progress when leaving the foreground.
                         Task { await app.pushProfileNow() }
@@ -52,13 +51,12 @@ struct CortexApp: App {
                 .onChange(of: storeManager.isPro) { _, pro in app.isPro = pro }
                 .task(id: storeManager.isPro) { app.isPro = storeManager.isPro }
                 .task {
-                    // Register for remote push (used to broadcast emergencies) and
-                    // pull any content published to all users.
+                    // Register for remote push and pull any content published to all users.
                     UIApplication.shared.registerForRemoteNotifications()
                     // Cold launch with a restored session → load the account's profile.
                     if SupabaseService.shared.isSignedIn { await app.bindAccount() }
                     await SupabaseService.shared.syncContent(into: store)
-                    store.setServerEmergencies(await SupabaseService.shared.fetchActiveEmergencies())
+                    await SupabaseService.shared.syncMCQs(into: store)
                     await SupabaseService.shared.submitScore(
                         playerId: app.leaderboardId, username: app.displayName, xp: app.lifetimeXP)
                 }
@@ -69,16 +67,24 @@ struct CortexApp: App {
 struct RootView: View {
     @EnvironmentObject var app: AppState
     @EnvironmentObject var sb: SupabaseService
+    @EnvironmentObject var storeManager: StoreManager
+    /// Becomes true once the launch motion graphic has played in full. Until
+    /// then the launch screen stays up even if the account has already loaded.
+    @State private var introDone = false
     var body: some View {
         Group {
             if let key = ProcessInfo.processInfo.environment["CX_SCREEN"], !key.isEmpty {
                 DebugRouter(key: key)                 // verification-only, off in production
-            } else if !sb.isSignedIn && !app.onboarded {
-                OnboardingFlow(startAt: .welcome)     // first run: sign-in is optional (can skip)
-            } else if app.isSyncing {
-                SyncingScreen()                       // loading this account's cloud profile
             } else if !app.onboarded {
-                OnboardingFlow(startAt: .profession)  // new account finishes onboarding
+                // ONE onboarding branch for the whole first run. A signed-in but
+                // unfinished account skips straight to the setup step; everyone
+                // else starts at auth. `startAt` is only read at first init, so
+                // flipping it mid-flow is harmless.
+                OnboardingFlow(startAt: sb.isSignedIn ? .setup : .auth)
+            } else if app.isSyncing || !introDone {
+                // Launch screen: plays the whole Curion motion graphic, and stays
+                // longer only if the account's profile is still loading.
+                SyncingScreen()
             } else {
                 MainTabView()
             }
@@ -87,19 +93,100 @@ struct RootView: View {
         .animation(.easeInOut, value: sb.isSignedIn)
         .animation(.easeInOut, value: app.isSyncing)
         .animation(.easeInOut, value: app.onboarded)
+        .animation(.easeInOut(duration: 0.45), value: introDone)
+        .task {
+            try? await Task.sleep(for: .seconds(SyncingScreen.introDuration))
+            introDone = true
+        }
+        // Keep the RevenueCat identity == the Supabase user. Runs on cold launch
+        // (userId is restored from UserDefaults) and on every sign-in/out.
+        .task(id: sb.userId) { await storeManager.identify(sb.userId) }
+        // Mirror the same identity into PostHog so analytics is per-user. Reset
+        // only on a real sign-out (signed-in → signed-out). Resetting whenever
+        // the user is merely signed out (e.g. every cold launch before sign-in)
+        // threw away the anonymous id and split one player into many people.
+        .onChange(of: sb.userId, initial: true) { old, new in
+            if let uid = new, !uid.isEmpty { Analytics.identify(uid) }
+            else if let prev = old, !prev.isEmpty { Analytics.reset() }
+        }
     }
 }
 
-/// Shown briefly right after sign-in while the account's progress loads.
+/// The app's launch / loading screen — shown every time Curion opens while the
+/// account's progress loads. Purely the wordmark motion graphic, centred.
+///
+/// Motion: the ink stem of the "i" rises, its mustard dot drops in and squashes
+/// on landing, ripples ring out, and "Cur" / "on" slide out from the "i" to
+/// assemble the wordmark.
 struct SyncingScreen: View {
+    /// How long the full launch motion takes to play out, plus a short beat to
+    /// enjoy the finished wordmark.
+    static let introDuration: Double = 2.5
+    @State private var stem = false          // the ı stem rises
+    @State private var dotDrop = false       // dot falls into place
+    @State private var squash = false        // landing squash
+    @State private var ripple = false        // concentric rings
+    @State private var spread = false        // "Cur" + "on" slide outward
+
+    private let wordSize: CGFloat = 72
+
     var body: some View {
         AppBackground {
-            VStack(spacing: 16) {
-                VixClip(anim: .wave, size: 150)
-                ProgressView().controlSize(.large).tint(CX.teal)
-                Text("Loading your progress…").font(CX.heading(17)).foregroundStyle(CX.navySoft)
+            assemblingWordmark
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .onAppear(perform: runIntro)
+    }
+
+    private func runIntro() {
+        withAnimation(.easeOut(duration: 0.35).delay(0.1)) { stem = true }
+        withAnimation(.easeIn(duration: 0.32).delay(0.4)) { dotDrop = true }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.72) {
+            withAnimation(.easeOut(duration: 0.08)) { squash = true }
+            withAnimation(.easeOut(duration: 1.1)) { ripple = true }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.09) {
+                withAnimation(.spring(response: 0.32, dampingFraction: 0.45)) { squash = false }
             }
         }
+        withAnimation(.spring(response: 0.6, dampingFraction: 0.82).delay(0.95)) { spread = true }
+    }
+
+    // MARK: Wordmark — "Cur" ı "on", assembled outward from the i
+    private var assemblingWordmark: some View {
+        let font = Font.system(size: wordSize, weight: .semibold, design: .serif)
+        return HStack(alignment: .firstTextBaseline, spacing: 0) {
+            Text("Cur")
+                .opacity(spread ? 1 : 0)
+                .offset(x: spread ? 0 : wordSize * 0.65)
+                .blur(radius: spread ? 0 : 4)
+            Text("\u{0131}")
+                .scaleEffect(x: 1, y: stem ? 1 : 0.01, anchor: .bottom)
+                .overlay(alignment: .top) { dotAndRipples }
+            Text("on")
+                .opacity(spread ? 1 : 0)
+                .offset(x: spread ? 0 : -wordSize * 0.58)
+                .blur(radius: spread ? 0 : 4)
+        }
+        .font(font)
+        .kerning(-wordSize * 0.02)
+        .foregroundStyle(CX.ink)
+    }
+
+    private var dotAndRipples: some View {
+        let d = wordSize * 0.2
+        return ZStack {
+            ForEach(0..<2, id: \.self) { i in
+                Circle().stroke(CX.mustard.opacity(ripple ? 0 : 0.7), lineWidth: 1.5)
+                    .frame(width: d, height: d)
+                    .scaleEffect(ripple ? CGFloat(9 + i * 6) : 1)
+                    .animation(.easeOut(duration: 1.1).delay(Double(i) * 0.18), value: ripple)
+            }
+            Circle().fill(CX.mustard)
+                .frame(width: d, height: d)
+                .scaleEffect(x: squash ? 1.45 : 1, y: squash ? 0.6 : 1, anchor: .bottom)
+        }
+        .offset(y: wordSize * 0.085 + (dotDrop ? 0 : -320))
+        .opacity(dotDrop ? 1 : 0)
     }
 }
 
@@ -110,23 +197,20 @@ struct DebugRouter: View {
     var body: some View {
         switch key {
         case "auth":          OnboardingFlow(startAt: .auth)
-        case "country":       OnboardingFlow(startAt: .country)
-        case "reminder":      OnboardingFlow(startAt: .commitment)
-        case "intro":         OnboardingFlow(startAt: .welcome)
-        case "paywall":       OnboardingFlow(startAt: .proPaywall)
+        case "reminder":      OnboardingFlow(startAt: .setup)
+        case "intro":         OnboardingFlow(startAt: .auth)
+        case "paywall":       AppBackground { ProPaywallScreen(onDone: {}) }
         case "case_info":     CaseFlow(clinicalCase: Seed.rlsCase)
         case "case_tests":    CaseFlow(clinicalCase: Seed.rlsCase, initialStep: .tests)
         case "case_results":  CaseFlow(clinicalCase: Seed.rlsCase, initialStep: .results)
         case "case_dx":       CaseFlow(clinicalCase: Seed.rlsCase, initialStep: .diagnosis)
         case "case_tx":       CaseFlow(clinicalCase: Seed.rlsCase, initialStep: .treatment)
         case "case_outcome":  CaseFlow(clinicalCase: Seed.rlsCase, initialStep: .outcome)
-        case "home":          HomeView()
         case "practice":      PracticeView()
-        case "streak":        StreakView()
-        case "shop":          StreakFreezeShop()
         case "leagues":       LeaguesView()
         case "me":            MeView()
         case "pro":           GoProSheet()
+        case "launch", "loading", "syncing": SyncingScreen()
         default:              MainTabView()
         }
     }

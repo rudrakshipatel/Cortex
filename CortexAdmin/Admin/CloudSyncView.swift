@@ -1,7 +1,6 @@
 import SwiftUI
 
-/// Admin sign-in for Supabase. Required before publishing content or
-/// broadcasting emergencies to all users.
+/// Admin sign-in for Supabase. Required before publishing content to all users.
 struct CloudSyncView: View {
     @EnvironmentObject var sb: SupabaseService
     @State private var email = ""

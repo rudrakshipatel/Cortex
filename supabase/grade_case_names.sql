@@ -42,11 +42,7 @@ begin
     where user_id = v_uid and last_at > now() - interval '1 hour';
   if v_recent >= 120 then return jsonb_build_object('error', 'rate limited'); end if;
 
-  if p_source = 'emergency' then
-    select payload into pay from public.emergencies where id = p_id;
-  else
-    select payload into pay from public.content where id = p_id;
-  end if;
+  select payload into pay from public.content where id = p_id;
   if pay is null then return jsonb_build_object('error', 'not found'); end if;
   if pay ? 'case' then pay := pay->'case'; end if;
 
