@@ -124,14 +124,6 @@ struct AppBackground<Content: View>: View {
     }
 }
 
-/// Alias of `AppBackground` kept for screens that opted into the "warm" look.
-struct WarmBackground<Content: View>: View {
-    @ViewBuilder var content: Content
-    var body: some View {
-        AppBackground { content }
-    }
-}
-
 /// A barely-there speckle that makes the flat cream read as printed paper.
 struct PaperGrain: View {
     var body: some View {
@@ -302,32 +294,6 @@ extension View {
 }
 
 // MARK: - Bauhaus corner shapes
-/// The playful geometric cluster (big mustard disc, outlined ring, small tomato
-/// dot) that peeks in from a screen corner and drifts very slowly.
-struct BauhausCorner: View {
-    var size: CGFloat = 220
-    var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 30)) { tl in
-            let t = tl.date.timeIntervalSinceReferenceDate
-            ZStack {
-                Circle().fill(CX.mustard)
-                    .frame(width: size, height: size)
-                    .offset(x: size * 0.38 + CGFloat(sin(t * 0.35)) * 4,
-                            y: -size * 0.42 + CGFloat(cos(t * 0.3)) * 4)
-                Circle().stroke(CX.blue, lineWidth: 5)
-                    .frame(width: size * 0.26, height: size * 0.26)
-                    .offset(x: -size * 0.08 + CGFloat(cos(t * 0.5)) * 6,
-                            y: size * 0.02 + CGFloat(sin(t * 0.45)) * 5)
-                Circle().fill(CX.tomato)
-                    .frame(width: size * 0.07, height: size * 0.07)
-                    .offset(x: size * 0.02 + CGFloat(sin(t * 0.8)) * 3,
-                            y: size * 0.24 + CGFloat(cos(t * 0.7)) * 3)
-            }
-            .frame(width: size, height: size)
-        }
-        .allowsHitTesting(false)
-    }
-}
 
 // MARK: - Card tones (colour + pattern sets for list cards)
 /// The rotating set of print-card looks used by list cards: steel blue with

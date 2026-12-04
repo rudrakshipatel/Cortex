@@ -143,27 +143,6 @@ struct CXCard<Content: View>: View {
 }
 
 // MARK: - Small pill (XP, streak, mode)
-struct CXPill: View {
-    var systemImage: String? = nil
-    var emoji: String? = nil
-    var text: String
-    var fill: Color = CX.paper
-    var foreground: Color = CX.navy
-    var border: Color = CX.hairline
-    var body: some View {
-        HStack(spacing: 6) {
-            if let emoji { Text(emoji) }
-            if let systemImage { Image(systemName: systemImage) }
-            Text(text)
-        }
-        .font(CX.label(15))
-        .foregroundStyle(foreground)
-        .padding(.horizontal, 14)
-        .padding(.vertical, 9)
-        .background(fill, in: Capsule())
-        .overlay(Capsule().stroke(border, lineWidth: 1.5))
-    }
-}
 
 // MARK: - Section heading
 struct SectionTitle: View {
@@ -351,32 +330,6 @@ struct PageDots: View {
 }
 
 // MARK: - Trophy progress chip
-struct TrophyChip: View {
-    enum Kind { case bronze, silver, gold
-        var color: Color {
-            switch self {
-            case .bronze: return Color(hex: 0xCD8B5A)
-            case .silver: return CX.teal
-            case .gold:   return CX.gold
-            }
-        }
-    }
-    var kind: Kind
-    var value: Int
-    var total: Int
-    var body: some View {
-        HStack(spacing: 5) {
-            Text("\(value)/\(total)")
-                .font(CX.label(12))
-                .foregroundStyle(CX.navySoft)
-            Image(systemName: "trophy.fill")
-                .font(.system(size: 12))
-                .foregroundStyle(kind.color)
-        }
-        .padding(.horizontal, 9).padding(.vertical, 5)
-        .background(kind.color.opacity(0.12), in: Capsule())
-    }
-}
 
 // MARK: - Rich case card (animated patient + skill/difficulty + teaser)
 struct CaseHeroCard: View {

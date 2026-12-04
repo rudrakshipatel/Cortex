@@ -5,13 +5,13 @@ import WebKit
 // Simulator — talking patient avatar (SVG + JS, hosted in a WKWebView).
 //
 // Each character is an animated SVG (blink + procedural mouth) bundled as an HTML
-// file (patient-boy.html / patient-girl.html). The page exposes `setSpeaking(bool)`
+// file (patient-1.html … patient-12.html). The page exposes `setSpeaking(bool)`
 // — we call it so the MOUTH moves only while the patient is actually speaking.
 // Transparent background so it sits on the warm Simulator surface.
 // =============================================================================
 
 struct SimAvatarWebView: UIViewRepresentable {
-    /// Bundled HTML resource name (without extension): "patient-boy" / "patient-girl".
+    /// Bundled HTML resource name (without extension): "patient-1" … "patient-12".
     let htmlName: String
     /// True while the patient's reply audio is playing → mouth animates.
     var speaking: Bool

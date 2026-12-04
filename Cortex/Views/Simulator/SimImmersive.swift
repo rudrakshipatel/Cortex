@@ -97,65 +97,6 @@ struct SimBubble: View {
 // they look like they're talking as they answer. Lightweight in-app rig (SwiftUI)
 // — the mouth position/size is tunable per character via normalised coordinates.
 // (A true Rive lip-sync rig can drop in later via the app's RiveRuntime.)
-struct SimTalkingPatient: View {
-    let image: String
-    let speaking: Bool
-    var width: CGFloat = 230
-    /// Mouth centre as a fraction of the image (x,y), and mouth width as a fraction
-    /// of the image width — tune these per character to sit over the drawn mouth.
-    var mouthCenter: CGPoint = CGPoint(x: 0.5, y: 0.52)
-    var mouthWidth: CGFloat = 0.11
-    /// Face skin colour, sampled from the character, used to erase the drawn smile.
-    var skin: Color = Color(red: 0.975, green: 0.618, blue: 0.329)
-
-    // The imported cartoons share this aspect ratio (1349×1166).
-    private let imgAspect: CGFloat = 1349.0 / 1166.0
-
-    var body: some View {
-        let height = width / imgAspect
-        let mw = mouthWidth * width
-        ZStack {
-            Image(image).resizable().scaledToFill()
-                .frame(width: width, height: height)
-            if speaking {
-                // Erase the drawn smile with a skin-matched patch so no static mouth
-                // line shows through the animation.
-                Ellipse().fill(skin)
-                    .frame(width: mw * 1.75, height: mw * 1.05)
-                    .position(x: mouthCenter.x * width, y: mouthCenter.y * height)
-                TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !speaking)) { tl in
-                    let t = tl.date.timeIntervalSinceReferenceDate
-                    // Speech-like openness: two smooth sines → a natural mix of opens
-                    // and half-opens, never a steady "O".
-                    let raw = 0.50 + 0.32 * sin(t * 9.5) + 0.13 * sin(t * 15.0)
-                    let open = max(0.12, min(1.0, raw))
-                    let mh = mw * (0.16 + 0.38 * open)           // wider than tall, like real lips
-                    let lipW = mw * 1.12, lipH = mh * 1.25
-                    let teeth = min(1.0, max(0.0, (open - 0.20) / 0.30))   // continuous fade — no pop
-                    let tongue = min(1.0, max(0.0, (open - 0.40) / 0.30))
-                    ZStack {
-                        Ellipse().fill(Color(red: 0.60, green: 0.27, blue: 0.25))       // lips
-                            .frame(width: lipW, height: lipH)
-                        Ellipse().fill(Color(red: 0.24, green: 0.10, blue: 0.10))       // opening
-                            .frame(width: mw, height: mh)
-                        Ellipse().fill(Color.white.opacity(0.92 * teeth))               // upper teeth
-                            .frame(width: mw * 0.86, height: mh * 0.46)
-                            .offset(y: -mh * 0.30)
-                        Ellipse().fill(Color(red: 0.80, green: 0.36, blue: 0.36).opacity(0.85 * tongue)) // tongue
-                            .frame(width: mw * 0.58, height: mh * 0.36)
-                            .offset(y: mh * 0.26)
-                    }
-                    .compositingGroup()
-                    .mask(Ellipse().frame(width: lipW, height: lipH))                   // keep teeth/tongue inside
-                    .position(x: mouthCenter.x * width, y: mouthCenter.y * height)
-                }
-                .frame(width: width, height: height)
-                .allowsHitTesting(false)
-            }
-        }
-        .frame(width: width, height: height)
-    }
-}
 
 // MARK: - Vitals chip
 
@@ -189,35 +130,6 @@ enum SimVitalRules {
 
 // MARK: - The voice orb (teal, matching the brand)
 
-struct SimOrb: View {
-    var live: Bool
-    var busy: Bool
-    var action: () -> Void
-    @State private var pulse = false
-    var body: some View {
-        Button(action: action) {
-            ZStack {
-                Circle().fill(CX.teal.opacity(0.22)).frame(width: 76, height: 76)
-                    .scaleEffect(pulse ? 1.25 : 0.9).opacity(pulse ? 0 : 0.9)
-                Circle().stroke(CX.teal.opacity(0.45), lineWidth: 2).frame(width: 66, height: 66)
-                Circle()
-                    .fill(RadialGradient(colors: [.white, CX.teal, CX.tealDark],
-                                         center: .topLeading, startRadius: 2, endRadius: 44))
-                    .frame(width: 50, height: 50)
-                    .shadow(color: CX.teal.opacity(0.55), radius: busy ? 4 : 12)
-                if busy { ProgressView().tint(.white) }
-                else { Image(systemName: "mic.fill").font(.system(size: 18, weight: .bold)).foregroundStyle(.white) }
-            }
-        }
-        .buttonStyle(.plain)
-        .onAppear { if live { withAnimation(.easeOut(duration: 1.6).repeatForever(autoreverses: false)) { pulse = true } } }
-        .onChange(of: live) { _, l in
-            if l { withAnimation(.easeOut(duration: 1.6).repeatForever(autoreverses: false)) { pulse = true } }
-            else { withAnimation(.default) { pulse = false } }
-        }
-    }
-}
-
 // MARK: - Surfaces & controls (app card style)
 
 struct SimGlass<Content: View>: View {
@@ -243,29 +155,6 @@ struct SimChip: View {
                 .background(selected ? CX.mustard : Sim.card, in: Capsule())
                 .overlay(Capsule().stroke(selected ? CX.mustard : CX.ink, lineWidth: 1.5))
                 .animation(.spring(response: 0.25, dampingFraction: 0.7), value: selected)
-        }.buttonStyle(.plain)
-    }
-}
-
-/// Bottom-bar / ACT primary button.
-struct SimBarButton: View {
-    let icon: String
-    let label: String
-    var tint: Color = Sim.text
-    var fill: Color = Sim.card
-    var bordered: Bool = true
-    var action: () -> Void
-    var body: some View {
-        Button(action: action) {
-            VStack(spacing: 3) {
-                Image(systemName: icon).font(.system(size: 17, weight: .bold))
-                Text(label).font(Sim.mono(9, .bold)).tracking(0.5)
-            }
-            .foregroundStyle(tint)
-            .frame(width: 58, height: 52)
-            .background(fill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .stroke(bordered ? Sim.hair : .clear, lineWidth: 1.5))
         }.buttonStyle(.plain)
     }
 }

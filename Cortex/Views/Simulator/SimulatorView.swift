@@ -345,33 +345,6 @@ private struct SimSpecialtyCaseRow: View {
 }
 
 // MARK: - Case card
-private struct SimCaseCard: View {
-    let caseItem: SimCase
-    var body: some View {
-        CXCard {
-            HStack(spacing: 14) {
-                // Specialty / body-system icon instead of a patient photo.
-                CXTileBackground(color: CX.mustard, pattern: .hatch, corner: 16)
-                    .frame(width: 62, height: 62)
-                    .overlay(Image(systemName: caseItem.specialtyIcon)
-                        .font(.system(size: 26, weight: .semibold)).foregroundStyle(CX.ink))
-                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(CX.hairline, lineWidth: 1))
-                VStack(alignment: .leading, spacing: 5) {
-                    HStack(spacing: 6) {
-                        Text("SIMULATOR").cxKicker(CX.orange, size: 10)
-                        Text("· \(caseItem.difficulty) · ~\(caseItem.countdownMinutes) min")
-                            .font(CX.label(11)).foregroundStyle(CX.navySoft)
-                    }
-                    Text(caseItem.title).font(CX.heading(18)).foregroundStyle(CX.navy).lineLimit(1)
-                    Text("\(caseItem.patientName), \(caseItem.patientAge) · \(caseItem.chiefComplaint)")
-                        .font(CX.body(13)).foregroundStyle(CX.navySoft).lineLimit(2)
-                }
-                Spacer(minLength: 0)
-                Image(systemName: "waveform").font(.system(size: 20)).foregroundStyle(CX.teal)
-            }
-        }
-    }
-}
 
 // MARK: - Random simulator case (hero card with the animated patient)
 /// The "RANDOM CASE" card at the top of the Simulator tab. Mirrors the Practice

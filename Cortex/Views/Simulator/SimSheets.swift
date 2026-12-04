@@ -70,19 +70,6 @@ struct SimMonitorSheet: View {
     }
 }
 
-struct SimVitalsRow: View {
-    let vitals: SimVitals
-    var body: some View {
-        HStack(spacing: 0) {
-            SimVitalChip(label: "HR", value: vitals.hr.map(String.init), status: SimVitalRules.hr(vitals.hr))
-            SimVitalChip(label: "BP", value: vitals.bp, status: SimVitalRules.sbp(vitals.sbp))
-            SimVitalChip(label: "SPO₂", value: vitals.spo2.map(String.init), status: SimVitalRules.spo2(vitals.spo2))
-            SimVitalChip(label: "RR", value: vitals.rr.map(String.init), status: SimVitalRules.rr(vitals.rr))
-            SimVitalChip(label: "T°", value: vitals.tempC.map { String(format: "%.1f", $0) }, status: SimVitalRules.temp(vitals.tempC))
-        }
-    }
-}
-
 // MARK: - ACT hub ("Clinical Moves")
 
 struct SimActSheet: View {
@@ -150,7 +137,6 @@ struct SimActSheet: View {
             .simWalkthroughHostIfPresent(walkthrough, host: .perform)
         }
     }
-
 
     /// A coloured print tile per clinical move (rotating Curion tones), with
     /// the move's icon in a white disc and a serif title.
@@ -367,59 +353,12 @@ struct SimInitialTreatmentView: View {
 }
 
 // SimDischargeView now lives in SimDischarge.swift (the discharge-summary wizard).
-private struct _SimDischargePlaceholder {
-}
 
 // MARK: - Order tests
 
 // SimOrderView now lives in SimOrderCatalog.swift (the full "Place Orders" catalog).
 
 // MARK: - Diagnose
-
-struct SimDiagnoseView: View {
-    @ObservedObject var store: SimulatorStore
-    @Environment(\.dismiss) private var dismiss
-    @State private var custom = ""
-    var body: some View {
-        SimActList(title: "Diagnosis") {
-            ForEach(store.activeCase?.menus.diagnosis ?? [], id: \.self) { dx in
-                Button { Task { await store.submitDiagnosis(dx); dismiss() } } label: {
-                    HStack {
-                        Text(dx).font(Sim.title(15)).foregroundStyle(Sim.text)
-                        Spacer()
-                        if store.diagnosisChoice == dx {
-                            Image(systemName: store.diagnosisCorrect == true ? "checkmark.circle.fill" : "circle.fill")
-                                .foregroundStyle(store.diagnosisCorrect == true ? Sim.ok : Sim.green)
-                        }
-                    }
-                    .padding(14)
-                    .background(Sim.glass, in: RoundedRectangle(cornerRadius: 14))
-                    .overlay(RoundedRectangle(cornerRadius: 14).stroke(Sim.hair, lineWidth: 1))
-                }.buttonStyle(.plain).disabled(store.busy)
-            }
-            // Custom free-text diagnosis — commit any diagnosis not in the list.
-            VStack(alignment: .leading, spacing: 8) {
-                Text("OTHER DIAGNOSIS").font(Sim.mono(10, .bold)).foregroundStyle(Sim.faint).tracking(1)
-                HStack(spacing: 10) {
-                    TextField("", text: $custom, prompt: Text("Type your own diagnosis…").foregroundColor(Sim.faint))
-                        .font(Sim.title(15)).foregroundStyle(Sim.text).tint(Sim.accent).textFieldStyle(.plain)
-                        .padding(14).background(Sim.card, in: RoundedRectangle(cornerRadius: 14))
-                        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Sim.hair, lineWidth: 1.5))
-                        .onSubmit { commitCustom() }
-                    Button { commitCustom() } label: {
-                        Image(systemName: "arrow.up.circle.fill").font(.system(size: 30)).foregroundStyle(Sim.accent)
-                    }.buttonStyle(.plain).disabled(custom.trimmingCharacters(in: .whitespaces).isEmpty || store.busy)
-                }
-            }.padding(.top, 4)
-        }
-    }
-
-    private func commitCustom() {
-        let t = custom.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !t.isEmpty else { return }
-        Task { await store.submitDiagnosis(t); dismiss() }
-    }
-}
 
 // MARK: - Treat (drug · dose · route · frequency · duration)
 
@@ -862,30 +801,6 @@ struct SimActList<Content: View>: View {
             ScrollView { VStack(spacing: 10) { content }.padding(16) }
         }
         .navigationTitle(title).navigationBarTitleDisplayMode(.inline).toolbarColorScheme(.light, for: .navigationBar)
-    }
-}
-
-/// A tappable row that reveals a deterministic result (exam finding / test result).
-struct SimRevealRow: View {
-    let title: String
-    let result: String?
-    let busy: Bool
-    var action: () async -> Void
-    var body: some View {
-        Button { Task { await action() } } label: {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Text(title).font(Sim.title(15)).foregroundStyle(Sim.text)
-                    Spacer()
-                    Image(systemName: result == nil ? "plus.circle" : "checkmark.circle.fill")
-                        .foregroundStyle(result == nil ? Sim.dim : Sim.ok)
-                }
-                if let result { Text(result).font(Sim.title(13)).foregroundStyle(Sim.dim) }
-            }
-            .padding(14)
-            .background(Sim.glass, in: RoundedRectangle(cornerRadius: 14))
-            .overlay(RoundedRectangle(cornerRadius: 14).stroke(result == nil ? Sim.hair : Sim.green.opacity(0.3), lineWidth: 1))
-        }.buttonStyle(.plain).disabled(result != nil || busy)
     }
 }
 

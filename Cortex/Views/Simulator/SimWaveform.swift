@@ -123,27 +123,3 @@ private final class SimWaveformProxy {
 
 // MARK: - View
 
-/// Minimal, symmetrical, premium waveform. Reads the live bar heights from the
-/// shared `SimWaveformEngine`.
-struct SimWaveformView: View {
-    @ObservedObject var engine: SimWaveformEngine
-    var tint: Color = Sim.accent
-    var maxHeight: CGFloat = 30
-    var barWidth: CGFloat = 4
-
-    var body: some View {
-        HStack(alignment: .center, spacing: 4) {
-            ForEach(engine.bars.indices, id: \.self) { i in
-                Capsule(style: .continuous)
-                    .fill(
-                        LinearGradient(colors: [tint.opacity(0.55), tint],
-                                       startPoint: .bottom, endPoint: .top)
-                    )
-                    .frame(width: barWidth, height: max(barWidth, engine.bars[i] * maxHeight))
-            }
-        }
-        .frame(height: maxHeight)
-        .drawingGroup()   // render the whole waveform on the GPU — smooth at 60fps
-        .accessibilityHidden(true)
-    }
-}

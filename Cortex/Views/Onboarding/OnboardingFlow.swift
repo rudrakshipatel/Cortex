@@ -82,50 +82,6 @@ private struct OnbBar: View {
     }
 }
 
-/// A selectable option row used across the personalization screens.
-private struct OptionRow: View {
-    var icon: String? = nil
-    var title: String
-    var subtitle: String? = nil
-    var selected: Bool
-    var onTap: () -> Void
-
-    var body: some View {
-        Button {
-            UISelectionFeedbackGenerator().selectionChanged()
-            onTap()
-        } label: {
-            HStack(spacing: 13) {
-                if let icon {
-                    Image(systemName: icon).font(.system(size: 22))
-                        .foregroundStyle(selected ? CX.orange : CX.teal)
-                        .frame(width: 26)
-                }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(CX.heading(17)).foregroundStyle(CX.navy)
-                        .multilineTextAlignment(.leading)
-                    if let subtitle {
-                        Text(subtitle).font(CX.body(13)).foregroundStyle(CX.navySoft)
-                            .multilineTextAlignment(.leading)
-                    }
-                }
-                Spacer(minLength: 8)
-                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                    .font(.system(size: 22))
-                    .foregroundStyle(selected ? CX.mustard : CX.hairline)
-                    .contentTransition(.symbolEffect(.replace))
-            }
-            .padding(15)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(selected ? Color(hex: 0xFAEBCF) : CX.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .stroke(selected ? CX.ink : CX.hairline, lineWidth: 1.5))
-        }
-        .buttonStyle(.plain)
-        .animation(.easeOut(duration: 0.15), value: selected)
-    }
-}
-
 private struct ScreenTitle: View {
     var title: String
     var subtitle: String

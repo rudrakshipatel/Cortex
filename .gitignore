@@ -30,24 +30,9 @@ __pycache__/
 .vscode/
 .idea/
 
-# Duplicate source media (app uses Cortex/Animations/)
-Dr Vix animations/
-
 # Supabase CLI local state
 supabase/.temp/
 supabase/.branches/
 
 # Node dependencies (any folder)
 node_modules/
-
-# Intro reel: keep the Remotion source, not renders / raw recordings (too big for GitHub)
-Intro_Reel/work/
-Intro_Reel/out/
-Intro_Reel/assets/recordings/
-Intro_Reel/**/*.mp4
-Intro_Reel/**/*.mov
-
-# Throwaway design-mockup screenshots
-design-variations/
-debrief-variations/
-pastel-options/
