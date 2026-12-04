@@ -2,7 +2,7 @@ import SwiftUI
 
 // MARK: - AI credits UI
 //
-// 1 credit = $0.10 of real AI cost (no markup). Pro gets 100 free credits a month
+// 1 credit = $0.01 of real AI cost (no markup). Pro gets 1,000 free credits a month
 // (spent first, reset monthly, no carry-over); top-up packs never expire. The
 // balance lives on SupabaseService (`credits`), refreshed from `get_my_credits`.
 
@@ -34,7 +34,7 @@ struct CreditsTile: View {
             HStack(spacing: 6) {
                 Image(systemName: "sparkles").font(.system(size: 12, weight: .bold))
                     .foregroundStyle(CX.mustard)
-                Text("\(sb.credits.map { creditString($0.total) } ?? "—") CREDITS")
+                Text("\(sb.credits.map { creditString($0.total) } ?? "0") CREDITS")
                     .font(CX.label(14)).kerning(0.8)
                     .foregroundStyle(Color.white)
                     .monospacedDigit()
@@ -100,7 +100,7 @@ struct CreditsSheet: View {
                 .font(CX.title(34)).foregroundStyle(CX.ink)
             Text(empty
                  ? (isPro ? "Top up to keep talking to patients and asking Dr. Vix."
-                          : "Go Pro to get 100 Credits every month.")
+                          : "Go Pro to get 1,000 Credits every month.")
                  : "Credits pay for the AI behind your cases.")
                 .font(CX.body(15)).foregroundStyle(CX.navySoft)
                 .fixedSize(horizontal: false, vertical: true)
@@ -119,8 +119,8 @@ struct CreditsSheet: View {
             balanceRow(tone: CXTone.at(3), icon: "calendar",
                        title: "Monthly Pro credits",
                        detail: isPro ? resetLine : "Included with Pro",   // unused ones don't carry over
-                       value: isPro ? "\(creditString(sb.credits?.free ?? 0))/100" : "0",
-                       progress: isPro ? min(1, (sb.credits?.free ?? 0) / 100) : nil)
+                       value: isPro ? "\(creditString(sb.credits?.free ?? 0))/1,000" : "0",
+                       progress: isPro ? min(1, (sb.credits?.free ?? 0) / 1000) : nil)
             balanceRow(tone: CXTone.at(0), icon: "bag.fill",
                        title: "Top-up credits",
                        detail: "Never expire",
@@ -129,8 +129,8 @@ struct CreditsSheet: View {
     }
 
     private var resetLine: String {
-        guard let end = sb.credits?.periodEnd else { return "Refills to 100 every month" }
-        return "Refills to 100 on \(end.formatted(.dateTime.day().month(.abbreviated)))"
+        guard let end = sb.credits?.periodEnd else { return "Refills to 1,000 every month" }
+        return "Refills to 1,000 on \(end.formatted(.dateTime.day().month(.abbreviated)))"
     }
 
     /// The total is the one bold (ink) tile; the breakdown lines are soft pastels
@@ -204,7 +204,7 @@ struct CreditsSheet: View {
     private func packRow(_ pack: CreditPack) -> some View {
         let buying = store.purchasingID == pack.id
         let available = pack.product != nil
-        let best = pack.credits == 200
+        let best = pack.credits == 2000
         return Button { Task { await buy(pack) } } label: {
             HStack(spacing: 12) {
                 ZStack {
@@ -245,7 +245,7 @@ struct CreditsSheet: View {
 
     private var proUpsell: some View {
         VStack(spacing: 10) {
-            CXButton(title: "Go Pro — 100 Credits a month") { showPro = true }
+            CXButton(title: "Go Pro for 1,000 Credits a month") { showPro = true }
             Text("Your one free simulator case doesn't need credits.")
                 .font(CX.label(12)).foregroundStyle(CX.navySoft).multilineTextAlignment(.center)
         }

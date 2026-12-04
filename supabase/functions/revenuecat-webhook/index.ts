@@ -15,7 +15,7 @@
 // AI credits:
 //   • Credit top-up packs are consumables (NON_RENEWING_PURCHASE, no entitlement).
 //     They add PAID credits, once per store transaction id, and never touch Pro.
-//   • Any Pro-activating event starts / refreshes the 100-credit monthly allowance.
+//   • Any Pro-activating event starts / refreshes the 1,000-credit monthly allowance.
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
@@ -29,9 +29,9 @@ const ACTIVE = new Set([
 ]);
 // Consumable top-up packs → credits they add.
 const TOPUPS: Record<string, number> = {
-  "com.docriddles.cortex.credits50": 50,
-  "com.docriddles.cortex.credits100": 100,
-  "com.docriddles.cortex.credits200": 200,
+  "com.docriddles.cortex.credits500": 500,
+  "com.docriddles.cortex.credits1000": 1000,
+  "com.docriddles.cortex.credits2000": 2000,
 };
 // Event types that end access.
 const INACTIVE = new Set(["CANCELLATION", "EXPIRATION", "BILLING_ISSUE", "SUBSCRIPTION_PAUSED"]);
@@ -97,7 +97,7 @@ Deno.serve(async (req) => {
   }, { onConflict: "user_id" });
 
   if (error) { console.error("subscribers upsert", error); return json({ error: "db" }, 500); }
-  // Start / refresh the monthly 100-credit allowance (or lapse it) right away.
+  // Start / refresh the monthly 1,000-credit allowance (or lapse it) right away.
   const { error: credErr } = await admin.rpc("credits_refresh", { p_user: appUserId });
   if (credErr) console.error("credits_refresh", credErr);
   return json({ ok: true, user: appUserId, active });

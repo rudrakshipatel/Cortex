@@ -1,7 +1,7 @@
 // =============================================================================
 // Curion — AI credit metering (shared by every AI edge function)
 //
-// 1 credit = US$0.10 of real AI cost, no markup. Each function:
+// 1 credit = US$0.01 of real AI cost, no markup. Each function:
 //   1. calls `creditGate()` BEFORE spending AI  → 402 `insufficient_credits` if empty
 //   2. collects what it spent (ModelCallLog[] from the router, or raw usage)
 //   3. calls `chargeCredits()` with the USD cost priced from public.ai_price_list

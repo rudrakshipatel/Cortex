@@ -2,13 +2,14 @@
 -- Curion — AI credits
 --
 -- Rules (product decision 2026-12-03):
---   • 1 credit = US$0.10 of real AI cost. No markup.
---   • Pro (monthly AND yearly) gets 100 FREE credits every month (= $10 of AI).
---     Free credits do NOT carry over: they reset to 100 each monthly period.
+--   • 1 credit = US$0.01 of real AI cost. No markup. (Was $0.10 until the ×10
+--     rescale of 2026-12-04 — see credits_x10.sql for migrating live balances.)
+--   • Pro (monthly AND yearly) gets 1,000 FREE credits every month (= $10 of AI).
+--     Free credits do NOT carry over: they reset to 1,000 each monthly period.
 --   • Top-up packs (consumable IAPs) add PAID credits that never expire.
---       com.docriddles.cortex.credits50  →  50 credits  ($10)
---       com.docriddles.cortex.credits100 → 100 credits  ($20)
---       com.docriddles.cortex.credits200 → 200 credits  ($35)
+--       com.docriddles.cortex.credits500  →   500 credits  ($10)
+--       com.docriddles.cortex.credits1000 → 1,000 credits  ($20)
+--       com.docriddles.cortex.credits2000 → 2,000 credits  ($35)
 --   • Free credits are always spent first, then paid credits.
 --   • Everything that calls an AI model costs credits (simulator voice/turns,
 --     investigation results, debrief, Ask Dr. Vix, images) — EXCEPT a non-Pro
@@ -112,9 +113,9 @@ create policy "own ledger read" on public.credit_ledger
 
 -- ---------------------------------------------------------------------------
 -- 3. Monthly allowance (lazy): call before every read/charge.
---    Pro → the allowance is refilled to 100 whenever its period has ended; the
+--    Pro → the allowance is refilled to 1,000 whenever its period has ended; the
 --    period is anchored to the first grant and advances one month at a time, so
---    yearly subscribers get 100 every month too. Not Pro → allowance is 0.
+--    yearly subscribers get 1,000 every month too. Not Pro → allowance is 0.
 -- ---------------------------------------------------------------------------
 create or replace function public._credits_refresh(p_uid uuid)
 returns public.credit_accounts
@@ -133,9 +134,9 @@ begin
           values (p_uid, 'monthly_expire', -a.free_credits);
       end if;
       insert into public.credit_ledger(user_id, kind, free_delta, meta)
-        values (p_uid, 'monthly_grant', 100, jsonb_build_object('period_end', v_end));
+        values (p_uid, 'monthly_grant', 1000, jsonb_build_object('period_end', v_end));
       update public.credit_accounts
-         set free_credits = 100, free_period_end = v_end, updated_at = now()
+         set free_credits = 1000, free_period_end = v_end, updated_at = now()
        where user_id = p_uid returning * into a;
     end if;
   elsif a.free_credits <> 0 or a.free_period_end is not null then
@@ -159,9 +160,9 @@ returns jsonb language sql immutable as $$
     'paid',            round(a.paid_credits, 2),
     'total',           round(a.free_credits + a.paid_credits, 2),
     'free_period_end', a.free_period_end,
-    'monthly_free',    100,
+    'monthly_free',    1000,
     'is_pro',          p_pro,
-    'usd_per_credit',  0.10);
+    'usd_per_credit',  0.01);
 $$;
 
 -- ---------------------------------------------------------------------------
@@ -221,7 +222,7 @@ language plpgsql security definer set search_path = public as $$
 declare a public.credit_accounts; v_cost numeric; v_free numeric; v_paid numeric;
 begin
   a := public._credits_refresh(p_user);
-  v_cost := greatest(coalesce(p_usd, 0), 0) / 0.10;          -- 1 credit = $0.10
+  v_cost := greatest(coalesce(p_usd, 0), 0) / 0.01;          -- 1 credit = $0.01
   -- Credits switched off → never deduct.
   if not public.credits_enabled() then v_cost := 0; end if;
   if v_cost = 0 then return public._credits_json(a, public.is_pro(p_user)); end if;

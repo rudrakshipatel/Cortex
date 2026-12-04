@@ -576,7 +576,7 @@ private struct SimCaseDetail: View {
                         Text("\(app.simulatorWeeklyRemaining) of \(AppState.maxSimulatorPerWeek) left this week")
                             .font(CX.label(12)).foregroundStyle(CX.navySoft)
                     } else if sb.creditsActive && (app.isPro || (!caseItem.isFree && (sb.credits?.paid ?? 0) > 0)) {
-                        Label("Uses Credits as you play · \(sb.credits.map { creditString($0.total) } ?? "—") left",
+                        Label("Uses Credits as you play · \(sb.credits.map { creditString($0.total) } ?? "0") left",
                               systemImage: "sparkles")
                             .font(CX.label(12)).foregroundStyle(CX.navySoft)
                     }

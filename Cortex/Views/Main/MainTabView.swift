@@ -431,7 +431,7 @@ struct GoProSheet: View {
                 }
                 .padding(.bottom, 4)
                 compareRow("Simulator cases", free: .value("1"), pro: .value("All"))
-                compareRow("Credits every month", free: .no, pro: .value("100"))
+                compareRow("Credits every month", free: .no, pro: .value("1,000"))
                 compareRow("Clinical insights & AI tutor", free: .no, pro: .yes)
                 compareRow("Advanced & senior-level cases", free: .no, pro: .yes)
                 compareRow("Full mentor reasoning", free: .no, pro: .yes)

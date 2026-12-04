@@ -561,7 +561,7 @@ struct ProPaywallScreen: View {
     private let rows: [(String, Bool, Bool)] = [
         ("Unlimited clinical MCQs", true, true),
         ("Full simulator access", false, true),
-        ("100 Credits every month", false, true),
+        ("1,000 Credits every month", false, true),
         ("Core clinical insights & rationale", false, true),
         ("AI tutor — Ask Dr. Vix", false, true),
         ("Advanced & senior-level cases", false, true),
