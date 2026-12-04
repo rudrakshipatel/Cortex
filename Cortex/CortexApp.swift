@@ -209,6 +209,9 @@ struct DebugRouter: View {
         case "practice":      PracticeView()
         case "leagues":       LeaguesView()
         case "me":            MeView()
+        #if DEBUG
+        case "insights_demo": NavigationStack { InsightsView(demo: .demo) }
+        #endif
         case "pro":           GoProSheet()
         case "launch", "loading", "syncing": SyncingScreen()
         default:              MainTabView()

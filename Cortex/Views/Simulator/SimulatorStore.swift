@@ -33,6 +33,8 @@ struct SimDebrief {
     let guidelines: [String]        // evidence / recommended focus
     let idealManagement: [String]   // model answer: how to ideally manage this case
     let learningPoints: [String]
+    /// Rubric criteria graded per competency (achievement 0–4) — feeds Me → Insights.
+    var criteria: [(competency: Competency, id: String, label: String, level: Int)] = []
     /// Flattened views (for the spoken debrief + text export).
     var mistakes: [String] { mistakesByCategory.flatMap(\.items) }
     var missed: [String] { missedByCategory.flatMap(\.items) }
@@ -886,8 +888,28 @@ final class SimulatorStore: ObservableObject {
             missedByCategory: missedByCat,
             guidelines: (arr("recommendedLearningAreas", ev) + arr("keyLearningPoints", tutor)).uniqued(),
             idealManagement: arr("idealManagement", tutor),
-            learningPoints: arr("keyLearningPoints", tutor)
+            learningPoints: arr("keyLearningPoints", tutor),
+            criteria: Self.criteria(ev["scorecard"])
         )
+    }
+
+    /// The evaluator's per-criterion scorecard → (competency, id, label, level 0–4).
+    /// Criteria marked "na"/"insufficient" are skipped.
+    static func criteria(_ raw: Any?) -> [(competency: Competency, id: String, label: String, level: Int)] {
+        guard let cats = (raw as? [String: Any])?["categories"] as? [String: Any] else { return [] }
+        let map: [String: Competency] = ["historyTaking": .history, "communication": .communication,
+                                         "management": .management, "diagnosis": .diagnosis,
+                                         "patientSafety": .patientSafety]
+        var out: [(competency: Competency, id: String, label: String, level: Int)] = []
+        for (key, comp) in map {
+            let list = (cats[key] as? [String: Any])?["criteria"] as? [[String: Any]] ?? []
+            for c in list {
+                guard let id = c["id"] as? String, let label = c["label"] as? String else { continue }
+                let level = (c["achievement"] as? Int) ?? (c["achievement"] as? Double).map(Int.init)
+                if let level { out.append((comp, id, label, level)) }
+            }
+        }
+        return out
     }
 
     /// Canonical category order + human labels for the structured debrief sections.

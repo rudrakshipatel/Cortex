@@ -32,6 +32,7 @@ enum CX {
     static let blue       = Color(hex: 0x33719F)
     static let olive      = Color(hex: 0x667A2E)
     static let muted      = Color(hex: 0x6E6470)   // secondary text (grey-plum)
+    static let purple     = Color(hex: 0x6A4C93)   // Insights button
 
     // MARK: Core palette (original names → print values)
     static let teal       = olive                  // brand / "correct"

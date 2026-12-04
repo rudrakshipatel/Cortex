@@ -570,6 +570,8 @@ struct SimDebriefView: View {
     private func recordResult() {
         guard let d = store.debrief, !store.xpAwarded else { return }
         store.xpAwarded = true
+        // Every finished case (passed or not) feeds the Me → Insights chart.
+        app.recordCompetencies(competencyResult(d))
         if passed(d) {
             app.award(xp: overall(d))
             app.recordCaseFinished()     // counts toward the Me tab's case count
@@ -577,6 +579,22 @@ struct SimDebriefView: View {
         }
         app.noteCaseCompleted()          // one-time Pro paywall after the first case
         app.clearSimInProgress()         // finished — nothing left to resume
+    }
+
+    /// The debrief → one case's Insights input (scores, rubric criteria, and the
+    /// "went wrong / should have done" points mapped onto the five skills).
+    private func competencyResult(_ d: SimDebrief) -> CaseCompetencyResult {
+        let byLabel: [String: Competency] = ["History": .history, "Communication": .communication,
+                                             "Management": .management, "Investigations": .management,
+                                             "Diagnosis": .diagnosis, "Patient Safety": .patientSafety]
+        var notes: [Competency: [String]] = [:]
+        for group in d.mistakesByCategory + d.missedByCategory {
+            if let c = byLabel[group.category] { notes[c, default: []] += group.items }
+        }
+        return CaseCompetencyResult(
+            scores: [.history: d.history, .communication: d.communication, .management: d.management,
+                     .diagnosis: d.diagnosis, .patientSafety: d.patientSafety],
+            criteria: d.criteria, notes: notes)
     }
 
     // MARK: Masthead — headline, date line, then Score | Grade columns between rules

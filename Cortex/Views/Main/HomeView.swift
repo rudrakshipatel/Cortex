@@ -655,6 +655,7 @@ struct MeView: View {
     @State private var deleteError: String?
     @State private var showSignIn = false
     @State private var infoPage: InfoPageKind?
+    @State private var showPro = false
     @Environment(\.openURL) private var openURL
 
     /// The Me-page legal/help screens, presented as sheets.
@@ -664,38 +665,29 @@ struct MeView: View {
     }
 
     var body: some View {
+        // A NavigationStack so the Insights button pushes its page inside the Me tab.
+        NavigationStack {
         AppBackground {
             VStack(spacing: 0) {
                 TopBar()
                 ScrollView(showsIndicators: false) {
-                    VStack(spacing: 18) {
-                        VixClip(anim: .tail, size: 130, fallback: .avatar)
-                            .clipShape(Circle())
-                            .padding(6)
-                            .background(Circle().stroke(CX.orange, lineWidth: 4))
-                            .padding(.top, 8)
-                        VStack(spacing: 4) {
-                            Text(app.displayName).font(CX.title(28)).foregroundStyle(CX.navy)
-                            Text("June 2026").font(CX.heading(16)).foregroundStyle(CX.navySoft)
-                        }
-                        editProfileButton
-
-                        leagueCard()
-
-                        // Stat row
-                        HStack(spacing: 12) {
-                            statBox("⚡️", "\(app.lifetimeXP)", "Lifetime Score", .mustard)
-                            statBox("📗", "\(app.casesFinished)", "Cases", .olive)
-                        }
-
-                        AverageScoreCard()
-
-                        settingsList
+                    VStack(alignment: .leading, spacing: 0) {
+                        titleRow.padding(.top, 4)
+                        identityRow.padding(.top, 22)
+                        levelCard.padding(.top, 28)
+                        roadToNextLevel.padding(.top, 30)
+                        NavigationLink { InsightsView() } label: { InsightsButton() }
+                            .buttonStyle(PressStyle())
+                            .padding(.top, 26)
+                        settingsList.padding(.top, 30)
                         Text(CX.versionLabel).font(CX.label(12)).foregroundStyle(CX.navySoft)
+                            .frame(maxWidth: .infinity).padding(.top, 22)
                     }
-                    .padding(.horizontal, 18).padding(.bottom, 24)
+                    .padding(.horizontal, 20).padding(.bottom, 28)
                 }
             }
+        }
+        .toolbar(.hidden, for: .navigationBar)
         }
         .sheet(item: $infoPage) { page in
             switch page {
@@ -743,6 +735,7 @@ struct MeView: View {
             Button("OK") {}
         } message: { Text(deleteError ?? "") }
         .sheet(isPresented: $showSignIn) { EmailSignInSheet().trackScreen("Email Sign-in") }
+        .sheet(isPresented: $showPro) { GoProSheet() }
         .overlay {
             if deleting {
                 ZStack {
@@ -753,38 +746,188 @@ struct MeView: View {
         }
     }
 
-    private var editProfileButton: some View {
-        Button {
-            draftName = app.displayName
-            editingName = true
-        } label: {
-            HStack(spacing: 8) {
-                Text("Edit Profile").font(CX.heading(16)).foregroundStyle(CX.navy)
-                Image(systemName: "chevron.right").font(.system(size: 14, weight: .bold)).foregroundStyle(CX.orange)
+    // MARK: Header
+
+    /// Big serif "Profile" title with an outlined Edit pill (edits the name).
+    private var titleRow: some View {
+        HStack(alignment: .center) {
+            Text("Profile").font(CX.serif(44, .bold)).foregroundStyle(CX.ink)
+            Spacer()
+            Button(action: editName) {
+                Text("Edit").font(CX.heading(16)).foregroundStyle(CX.ink)
+                    .padding(.horizontal, 20).padding(.vertical, 11)
+                    .overlay(Capsule().stroke(CX.ink, lineWidth: 2))
+                    .contentShape(Capsule())
             }
-            .padding(.horizontal, 26).padding(.vertical, 12)
-            .background(CX.paper, in: Capsule())
-            .overlay(Capsule().stroke(CX.ink, lineWidth: 1.5))
-        }.buttonStyle(PressStyle())
+            .buttonStyle(PressStyle())
+        }
     }
 
+    /// Ink disc with the doctor and a mustard dot, then the name and a muted line.
+    private var identityRow: some View {
+        HStack(spacing: 18) {
+            // Avatar: the first letter of the name, uppercase, in a dark circle.
+            Text(initial)
+                .font(CX.serif(46, .bold)).foregroundStyle(CX.cream)
+                .frame(width: 88, height: 88)
+                .background(Circle().fill(CX.ink))
+                .overlay(alignment: .bottomTrailing) {
+                    Circle().fill(CX.mustard).frame(width: 24, height: 24)
+                        .overlay(Circle().stroke(CX.cream, lineWidth: 3))
+                        .offset(x: 2, y: 2)
+                }
+            VStack(alignment: .leading, spacing: 6) {
+                Text(app.displayName).font(CX.serif(32, .bold)).foregroundStyle(CX.ink)
+                    .lineLimit(1).minimumScaleFactor(0.6)
+                Text(identityLine).font(CX.body(14)).foregroundStyle(CX.muted)
+                    .lineLimit(1).minimumScaleFactor(0.8)
+            }
+            Spacer(minLength: 0)
+        }
+    }
 
+    /// First letter of the player's name, uppercased ("rudrakshi" → "R").
+    private var initial: String {
+        let name = app.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.first.map { String($0).uppercased() } ?? "?"
+    }
+
+    private var identityLine: String {
+        var parts = ["Level \(app.level)", app.skill.name]
+        if app.isPro { parts.append("Pro") }
+        return parts.joined(separator: " · ")
+    }
+
+    private func editName() {
+        draftName = app.displayName
+        editingName = true
+    }
+
+    // MARK: Level card + numbers
+
+    /// The hero card: a flat, slightly tilted tomato card — the level as a big
+    /// number, a dot per level in the current rank, and what comes next.
+    private var levelCard: some View {
+        let inBand = (app.level - 1) % 10 + 1          // 1…10 within the current rank
+        let next = app.skillProgress.next
+        return VStack(alignment: .leading, spacing: 14) {
+            Text("LEVEL").cxKicker(.white.opacity(0.85), size: 12)
+            HStack(alignment: .lastTextBaseline, spacing: 10) {
+                Text("\(app.level)").font(CX.serif(64, .bold)).foregroundStyle(CX.cream)
+                Text(app.skill.name).font(CX.heading(20)).foregroundStyle(CX.cream)
+                    .lineLimit(1).minimumScaleFactor(0.7)
+            }
+            HStack(spacing: 6) {
+                ForEach(1...10, id: \.self) { n in
+                    Circle()
+                        .fill(n < inBand ? CX.cream.opacity(0.9) : .clear)
+                        .overlay(Circle().stroke(CX.cream.opacity(n == inBand ? 1 : 0.55),
+                                                 style: StrokeStyle(lineWidth: 2, dash: n == inBand ? [3, 3] : [])))
+                        .frame(width: 20, height: 20)
+                }
+            }
+            Text(next.map { "Ten levels in each rank. Keep solving cases to reach \($0.name)." }
+                 ?? "You've reached the top rank. Keep the score climbing.")
+                .font(CX.body(14)).foregroundStyle(CX.cream.opacity(0.9))
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, 22).padding(.vertical, 22)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 30, style: .continuous).fill(CX.tomato))
+        .rotationEffect(.degrees(-1))
+        .coachTarget(.levelCard)
+    }
+
+    /// "ROAD TO LEVEL n" — an outlined bar with a striped mustard fill.
+    private var roadToNextLevel: some View {
+        let p = app.levelProgress
+        let frac = min(1.0, Double(p.into) / Double(max(p.needed, 1)))
+        let left = max(0, p.needed - p.into)
+        let perCase = max(1.0, app.averageScore)
+        let cases = Int((Double(left) / perCase).rounded(.up))
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("ROAD TO LEVEL \(app.level + 1)").cxKicker(CX.muted, size: 12)
+                Spacer()
+                Text("\(Int((frac * 100).rounded()))%").font(CX.label(15)).foregroundStyle(CX.ink)
+            }
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(CX.paper)
+                    Capsule().fill(CX.mustard)
+                        .overlay(CXPattern(kind: .hatch, color: CX.ink, opacity: 0.45, fadeFrom: .leading).clipShape(Capsule()))
+                        .frame(width: max(22, geo.size.width * frac))
+                        .padding(3)
+                    Capsule().stroke(CX.ink, lineWidth: 2.5)
+                }
+            }
+            .frame(height: 24)
+            Text(app.casesFinished == 0
+                 ? "\(left) score to go — solve your first case to start."
+                 : "\(left) more score — about \(cases) case\(cases == 1 ? "" : "s") at your average.")
+                .font(CX.body(14)).foregroundStyle(CX.muted)
+        }
+    }
+
+    // MARK: Settings list
+
+    /// A thick ink rule, then flat rows: label left, value + chevron right.
     private var settingsList: some View {
         VStack(spacing: 0) {
-            settingsRow("doc.text.fill", "Terms of use") { openURL(CX.termsURL) }
-            settingsRow("lock.shield.fill", "Privacy Policy") { openURL(CX.privacyURL) }
-            settingsRow("questionmark.circle.fill", "FAQs") { infoPage = .faqs }
-            settingsRow("envelope.fill", "Facing a Problem? Contact Us") { infoPage = .support }
-            settingsRow("star.bubble.fill", "Give Feedback", tint: CX.teal) { openURL(CX.feedbackURL) }
+            Rectangle().fill(CX.ink).frame(height: 2.5)
+            row("Name", value: app.displayName, action: editName)
             if SupabaseService.shared.isSignedIn {
-                settingsRow("rectangle.portrait.and.arrow.right.fill", "Logout", tint: CX.orange, last: false) { confirmLogout = true }
-                settingsRow("trash.fill", "Delete Account", tint: .red, last: true) { confirmDelete = true }
+                row("Account", value: SupabaseService.shared.userEmail ?? "Signed in", chevron: false)
             } else {
-                settingsRow("person.crop.circle.badge.plus", "Sign In / Save Progress", tint: CX.teal, last: true) { showSignIn = true }
+                row("Account", value: "Guest — sign in to save") { showSignIn = true }
+            }
+            Button { showPro = true } label: {
+                rowBody("Plan") {
+                    Text(app.isPro ? "Pro" : "Free").font(CX.label(14)).foregroundStyle(app.isPro ? .white : CX.ink)
+                        .padding(.horizontal, 14).padding(.vertical, 6)
+                        .background(Capsule().fill(app.isPro ? CX.ink : .clear))
+                        .overlay(Capsule().stroke(CX.ink, lineWidth: 2))
+                }
+            }.buttonStyle(PressStyle())
+            row("Terms of use") { openURL(CX.termsURL) }
+            row("Privacy Policy") { openURL(CX.privacyURL) }
+            row("FAQs") { infoPage = .faqs }
+            row("Contact us") { infoPage = .support }
+            row("Give feedback") { openURL(CX.feedbackURL) }
+            if SupabaseService.shared.isSignedIn {
+                row("Log out", tint: CX.tomato, chevron: false) { confirmLogout = true }
+                row("Delete account", tint: CX.tomato, chevron: false, last: true) { confirmDelete = true }
             }
         }
-        .background(CX.card, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(CX.ink.opacity(0.85), lineWidth: 1.5))
+    }
+
+    private func row(_ title: String, value: String? = nil, tint: Color = CX.ink, chevron: Bool = true,
+                     last: Bool = false, action: (() -> Void)? = nil) -> some View {
+        let content = rowBody(title, tint: tint, last: last) {
+            HStack(spacing: 12) {
+                if let value {
+                    Text(value).font(CX.body(16)).foregroundStyle(CX.muted).lineLimit(1).truncationMode(.middle)
+                }
+                if chevron && action != nil {
+                    Image(systemName: "chevron.right").font(.system(size: 15, weight: .semibold)).foregroundStyle(CX.ink)
+                }
+            }
+        }
+        return Group {
+            if let action { Button(action: action) { content }.buttonStyle(PressStyle()) } else { content }
+        }
+    }
+
+    private func rowBody<Trailing: View>(_ title: String, tint: Color = CX.ink, last: Bool = false,
+                                         @ViewBuilder trailing: () -> Trailing) -> some View {
+        HStack(spacing: 12) {
+            Text(title).font(CX.heading(17)).foregroundStyle(tint)
+            Spacer(minLength: 12)
+            trailing()
+        }
+        .padding(.vertical, 19)
+        .contentShape(Rectangle())
+        .overlay(alignment: .bottom) { if !last { Rectangle().fill(CX.hairline).frame(height: 1) } }
     }
 
     private func saveName() {
@@ -796,70 +939,6 @@ struct MeView: View {
             playerId: app.leaderboardId, username: app.displayName, xp: app.lifetimeXP) }
     }
 
-    private func leagueCard() -> some View {
-        let skill = app.skill
-        let p = app.levelProgress
-        let frac = min(1.0, Double(p.into) / Double(max(p.needed, 1)))
-        return CXToneCard(tone: .blue) {
-            VStack(spacing: 12) {
-                HStack(spacing: 14) {
-                    ZStack {
-                        Circle().fill(Color.white).frame(width: 52, height: 52)
-                        Image(systemName: skill.icon).font(.system(size: 26)).foregroundStyle(skill.color)
-                    }
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("LEVEL \(app.level)").cxKicker(.white.opacity(0.8), size: 11)
-                        Text(skill.name).font(CX.title(24)).foregroundStyle(.white)
-                    }
-                    Spacer()
-                    Text("Score \(app.lifetimeXP)").font(CX.label(13)).foregroundStyle(CX.ink)
-                        .padding(.horizontal, 10).padding(.vertical, 5).background(CX.mustard, in: Capsule())
-                }
-                VStack(alignment: .leading, spacing: 5) {
-                    GeometryReader { geo in
-                        ZStack(alignment: .leading) {
-                            Capsule().fill(Color.white.opacity(0.25))
-                            Capsule().fill(CX.mustard).frame(width: geo.size.width * frac)
-                        }
-                    }.frame(height: 10)
-                    Text("\(p.into) / \(p.needed) score to Level \(app.level + 1)")
-                        .font(CX.label(12)).foregroundStyle(.white.opacity(0.9))
-                }
-            }
-        }
-        .coachTarget(.levelCard)
-    }
-
-    private func statBox(_ e: String, _ n: String, _ label: String, _ tone: CXTone) -> some View {
-        CXToneCard(tone: tone) {
-            VStack(spacing: 4) {
-                Text(e).font(.system(size: 22))
-                    .frame(width: 44, height: 44).background(Circle().fill(Color.white))
-                Text(n).font(CX.title(26)).foregroundStyle(tone.text)
-                    .lineLimit(1).minimumScaleFactor(0.5)
-                Text(label.uppercased()).cxKicker(tone.sub, size: 10)
-                    .lineLimit(1).minimumScaleFactor(0.7)
-            }
-            .frame(maxWidth: .infinity)
-        }
-    }
-    private func settingsRow(_ icon: String, _ title: String, tint: Color = CX.navySoft,
-                             last: Bool = false, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 14) {
-                let order = ["Terms of use": 3, "Privacy Policy": 0, "FAQs": 1, "Facing a Problem? Contact Us": 4,
-                             "Give Feedback": 0, "Logout": 3, "Delete Account": 2, "Sign In / Save Progress": 4]
-                let t = CXTone.at(order[title] ?? CXTone.index(for: title))
-                Image(systemName: icon).font(.system(size: 15, weight: .semibold)).foregroundStyle(t.fill == CX.mustard ? CX.ink : .white)
-                    .frame(width: 34, height: 34).background(Circle().fill(t.fill))
-                Text(title).font(CX.body(16)).foregroundStyle(tint == CX.navySoft ? CX.ink : tint)
-                Spacer()
-                Image(systemName: "chevron.right").font(.system(size: 14)).foregroundStyle(CX.hairline)
-            }
-            .padding(.horizontal, 16).padding(.vertical, 16)
-            .overlay(alignment: .bottom) { if !last { Rectangle().fill(CX.hairline).frame(height: 1).padding(.leading, 64) } }
-        }.buttonStyle(PressStyle())
-    }
 }
 
 // MARK: - Trophy detail sheet (tap "DETAILS ›")

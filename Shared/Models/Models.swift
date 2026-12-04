@@ -144,6 +144,10 @@ final class AppState: ObservableObject {
     @Published private(set) var scoreHistory: [ScorePoint] {
         didSet { if let d = try? JSONEncoder().encode(scoreHistory) { defaults.set(d, forKey: K.scoreHistory) } }
     }
+    /// Running averages of the five simulator competencies (Me → Insights chart).
+    @Published private(set) var competencies: CompetencyTotals {
+        didSet { if let d = try? JSONEncoder().encode(competencies) { defaults.set(d, forKey: K.competencies) } }
+    }
     /// MCQ progress: mastered questions + the review schedule for wrong answers.
     @Published private(set) var mcqProgress: MCQProgress {
         didSet { if let d = try? JSONEncoder().encode(mcqProgress) { defaults.set(d, forKey: K.mcq) } }
@@ -197,6 +201,7 @@ final class AppState: ObservableObject {
         static let casesFinished = "cx.casesFinished", topThree = "cx.topThreeFinishes"
         static let avgHistory = "cx.averageHistory", avgCount = "cx.averageHistoryCount"
         static let scoreHistory = "cx.scoreHistory"
+        static let competencies = "cx.competencies"
         static let mcq = "cx.mcqProgress"
         static let weeklyXP = "cx.weeklyXP", leagueCases = "cx.leagueCasesThisWeek", leagueWeek = "cx.leagueWeek"
         static let simWeekCount = "cx.simCasesThisWeek", simWeek = "cx.simWeek"
@@ -263,6 +268,7 @@ final class AppState: ObservableObject {
         averageHistoryCount = d.object(forKey: K.avgCount) as? Int ?? 0
         scoreHistory = d.data(forKey: K.scoreHistory).flatMap { try? JSONDecoder().decode([ScorePoint].self, from: $0) } ?? []
         mcqProgress = d.data(forKey: K.mcq).flatMap { try? JSONDecoder().decode(MCQProgress.self, from: $0) } ?? MCQProgress()
+        competencies = d.data(forKey: K.competencies).flatMap { try? JSONDecoder().decode(CompetencyTotals.self, from: $0) } ?? CompetencyTotals()
         weeklyXP = d.object(forKey: K.weeklyXP) as? Int ?? 0
         leagueCasesThisWeek = d.object(forKey: K.leagueCases) as? Int ?? 0
         lastLeagueWeek = d.object(forKey: K.leagueWeek) as? Int ?? Self.gmtWeek()
@@ -327,6 +333,8 @@ final class AppState: ObservableObject {
         var mcq: MCQProgress? = nil
         // Lifetime-score chart points. OPTIONAL so older cloud profiles still decode.
         var scoreHistory: [ScorePoint]? = nil
+        // Insights chart totals. OPTIONAL so older cloud profiles still decode.
+        var competencies: CompetencyTotals? = nil
     }
 
     /// Simulator progress that travels with the account (not the device).
@@ -357,7 +365,7 @@ final class AppState: ObservableObject {
                 solvedSimCaseIDs: Array(solvedSimCaseIDs),
                 inProgressSim: inProgressSim),
             avgHistory: averageHistory, avgCount: averageHistoryCount, mcq: mcqProgress,
-            scoreHistory: scoreHistory)
+            scoreHistory: scoreHistory, competencies: competencies)
     }
 
     func applyProfile(_ p: ProfileState) {
@@ -387,6 +395,7 @@ final class AppState: ObservableObject {
         averageHistoryCount = p.avgCount ?? (averageHistory.isEmpty ? 0 : casesFinished)
         mcqProgress = p.mcq ?? MCQProgress()
         scoreHistory = p.scoreHistory ?? []
+        competencies = p.competencies ?? CompetencyTotals()
         syncAverageHistory()
         refreshForNewDay()
     }
@@ -977,6 +986,11 @@ final class AppState: ObservableObject {
     /// either changes: a new case count adds a point; any other XP change (e.g.
     /// the XP landing just before the case is counted) updates the latest point,
     /// so the last point always equals lifetime XP ÷ cases. Keeps the latest 50.
+    /// Add one finished simulator case's competency results to the Insights totals.
+    func recordCompetencies(_ result: CaseCompetencyResult) {
+        competencies.add(result)
+    }
+
     func syncAverageHistory() {
         guard casesFinished > 0 else { return }
         let avg = averageScore
@@ -1499,6 +1513,100 @@ final class CaseSession: ObservableObject {
         makeDisplayOrder()   // the stripped options are gone; re-order the new ones
         serverXP = xp
         serverCoins = coins
+    }
+}
+
+/// The five simulator competencies plotted on the Insights pentagon chart,
+/// in vertex order (top, then clockwise).
+enum Competency: String, Codable, CaseIterable {
+    case history, communication, management, diagnosis, patientSafety
+    var label: String {
+        switch self {
+        case .history: "History Taking"
+        case .communication: "Communication"
+        case .management: "Management"
+        case .diagnosis: "Diagnosis"
+        case .patientSafety: "Patient Safety"
+        }
+    }
+}
+
+/// One finished simulator case, as fed into the Insights totals.
+struct CaseCompetencyResult {
+    /// Score per competency, 0–100 (−1 = not assessed in this case).
+    var scores: [Competency: Int]
+    /// Rubric criteria graded in this case (achievement level 0–4).
+    var criteria: [(competency: Competency, id: String, label: String, level: Int)] = []
+    /// The debrief's case-specific "went wrong / should have done" points.
+    var notes: [Competency: [String]] = [:]
+}
+
+/// Running tally of one rubric criterion across cases.
+struct CriterionTally: Codable, Equatable {
+    var competency: String
+    var label: String
+    var sum = 0        // sum of achievement levels (0–4)
+    var count = 0
+    /// Average as a percentage (level 4 = 100%).
+    var percent: Double { count > 0 ? Double(sum) / Double(count) * 25 : 0 }
+}
+
+/// Running totals per competency across finished simulator cases. Each
+/// competency keeps its own count, since a case may not assess every one.
+struct CompetencyTotals: Codable, Equatable {
+    var sums: [String: Int] = [:]
+    var counts: [String: Int] = [:]
+    /// Finished cases recorded.
+    var cases = 0
+    /// Last scores per competency, oldest first (for trends). Optional so older
+    /// saved values still decode.
+    var recent: [String: [Int]]? = nil
+    /// Criterion id → running tally.
+    var criteria: [String: CriterionTally]? = nil
+    /// Competency → recent case-specific improvement points, newest first.
+    var notes: [String: [String]]? = nil
+
+    /// Average score (0–100) for a competency, or nil if never assessed.
+    func average(_ c: Competency) -> Double? {
+        guard let n = counts[c.rawValue], n > 0 else { return nil }
+        return Double(sums[c.rawValue] ?? 0) / Double(n)
+    }
+    func recentScores(_ c: Competency) -> [Int] { recent?[c.rawValue] ?? [] }
+    func criteria(for c: Competency) -> [(id: String, tally: CriterionTally)] {
+        (criteria ?? [:]).filter { $0.value.competency == c.rawValue && $0.value.count > 0 }
+            .map { (id: $0.key, tally: $0.value) }
+    }
+    func notes(for c: Competency) -> [String] { notes?[c.rawValue] ?? [] }
+
+    mutating func add(_ r: CaseCompetencyResult) {
+        var any = false
+        var rec = recent ?? [:]
+        for (c, v) in r.scores where v >= 0 {
+            let v = min(100, v)
+            sums[c.rawValue, default: 0] += v
+            counts[c.rawValue, default: 0] += 1
+            rec[c.rawValue, default: []].append(v)
+            if rec[c.rawValue]!.count > 20 { rec[c.rawValue]!.removeFirst() }
+            any = true
+        }
+        guard any else { return }
+        cases += 1
+        recent = rec
+        var crit = criteria ?? [:]
+        for x in r.criteria where (0...4).contains(x.level) {
+            var t = crit[x.id] ?? CriterionTally(competency: x.competency.rawValue, label: x.label)
+            t.label = x.label; t.sum += x.level; t.count += 1
+            crit[x.id] = t
+        }
+        criteria = crit
+        var n = notes ?? [:]
+        for (c, items) in r.notes {
+            let fresh = items.filter { !$0.isEmpty }.prefix(3)
+            var list = Array(fresh) + (n[c.rawValue] ?? []).filter { !fresh.contains($0) }
+            if list.count > 6 { list = Array(list.prefix(6)) }
+            n[c.rawValue] = list
+        }
+        notes = n
     }
 }
 
