@@ -61,6 +61,10 @@ final class SupabaseService: ObservableObject {
         /// Whether credits are switched on server-side. While off, nothing is
         /// charged and Pro falls back to the 30-simulator-cases-a-week limit.
         var enabled: Bool
+        /// In a free trial (monthly 3-day = 50, yearly 7-day = 100 credits).
+        var trial: Bool = false
+        /// Size of the current free grant (1,000, or the trial's 50 / 100).
+        var allowance: Double = 1000
         var total: Double { free + paid }
     }
     @Published private(set) var credits: CreditBalance?
@@ -845,6 +849,21 @@ final class SupabaseService: ObservableObject {
 
     /// Reload the balance from `get_my_credits` (also applies the monthly refill).
     func refreshCredits() async {
+        #if DEBUG
+        // Screenshot/QA aid: CX_FAKE_CREDITS="free,paid[,trialAllowance]" shows a
+        // fake, switched-on Pro (or trial) balance without touching the server.
+        if let fake = ProcessInfo.processInfo.environment["CX_FAKE_CREDITS"] {
+            let p = fake.split(separator: ",").compactMap { Double($0) }
+            let trial = p.count > 2
+            let next = trial ? Calendar.current.date(byAdding: .day, value: p[2] >= 100 ? 7 : 3, to: .now)
+                : Calendar.current.date(from: Calendar.current.dateComponents([.year, .month], from: .now))
+                    .flatMap { Calendar.current.date(byAdding: .month, value: 1, to: $0) }
+            credits = CreditBalance(free: p.first ?? 840, paid: p.count > 1 ? p[1] : 0,
+                                    periodEnd: next, isPro: true, enabled: true,
+                                    trial: trial, allowance: trial ? p[2] : 1000)
+            return
+        }
+        #endif
         guard isConfigured, isSignedIn else { credits = nil; return }
         guard let (data, _) = try? await send(method: "POST", path: "rest/v1/rpc/get_my_credits",
                                              body: Data("{}".utf8), player: true),
@@ -858,7 +877,9 @@ final class SupabaseService: ObservableObject {
         }
         credits = CreditBalance(free: num("free"), paid: num("paid"), periodEnd: end,
                                 isPro: o["is_pro"] as? Bool ?? false,
-                                enabled: o["enabled"] as? Bool ?? false)
+                                enabled: o["enabled"] as? Bool ?? false,
+                                trial: o["trial"] as? Bool ?? false,
+                                allowance: o["allowance"] == nil ? 1000 : num("allowance"))
     }
 
     /// Apply a new total reported by a metered call, spending free credits first
@@ -885,6 +906,17 @@ final class SupabaseService: ObservableObject {
     var hasCredits: Bool {
         guard let c = credits, c.enabled else { return true }   // off → never blocks
         return c.total > 0
+    }
+
+    /// Credits needed to START a simulator case: more than this (a case usually
+    /// costs more). A case already running is never stopped for credits.
+    static let minCreditsToStartCase: Double = 10
+
+    /// Whether the player may start a (paid) simulator case right now.
+    /// Unknown balance / credits off → allowed (the server re-checks).
+    var canStartSimCase: Bool {
+        guard let c = credits, c.enabled else { return true }
+        return c.total > Self.minCreditsToStartCase
     }
 
     /// Credits are confirmed ON. False when switched off OR not loaded yet (then

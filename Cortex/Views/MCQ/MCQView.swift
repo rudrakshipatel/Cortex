@@ -87,23 +87,23 @@ struct MCQView: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 Text("RANDOM MCQ").font(.system(size: 10, weight: .bold)).kerning(1.4).foregroundStyle(CX.cream)
-                    .padding(.horizontal, 11).padding(.vertical, 6).background(CX.ink, in: Capsule())
+                    .padding(.horizontal, 11).padding(.vertical, 6).background(CX.inkFixed, in: Capsule())
                 Spacer()
                 if let p = preview {
-                    Text(p.specialty.uppercased()).cxKicker(CX.ink.opacity(0.7), size: 10).lineLimit(1)
+                    Text(p.specialty.uppercased()).cxKicker(CX.inkFixed.opacity(0.7), size: 10).lineLimit(1)
                 }
             }
             if let p = preview {
-                Text(p.question).font(CX.serif(20)).foregroundStyle(CX.ink)
+                Text(p.question).font(CX.serif(20)).foregroundStyle(CX.inkFixed)
                     .lineLimit(4).fixedSize(horizontal: false, vertical: true)
                 if p.image != nil {
                     Label("Includes an image", systemImage: "photo").font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(CX.ink.opacity(0.7))
+                        .foregroundStyle(CX.inkFixed.opacity(0.7))
                 }
             } else {
-                Text("You've mastered every MCQ. 🎉").font(CX.serif(20)).foregroundStyle(CX.ink)
+                Text("You've mastered every MCQ. 🎉").font(CX.serif(20)).foregroundStyle(CX.inkFixed)
                 Text("Pick a specialty below to practise any question again.")
-                    .font(CX.body(14)).foregroundStyle(CX.ink.opacity(0.75))
+                    .font(CX.body(14)).foregroundStyle(CX.inkFixed.opacity(0.75))
             }
             if let p = preview {
                 Button { session = MCQSessionRequest(mode: .random, first: p) } label: {
@@ -113,12 +113,12 @@ struct MCQView: View {
                         Image(systemName: "arrow.right")
                     }.font(CX.heading(17)).foregroundStyle(.white)
                 }
-                .buttonStyle(PushButtonStyle(face: CX.ink, lip: CX.ink))
+                .buttonStyle(PushButtonStyle(face: CX.inkFixed, lip: CX.inkFixed))
             }
         }
         .padding(18)
         .cxTile(CX.mustard, pattern: .hatch, corner: 24)
-        .shadow(color: CX.ink.opacity(0.12), radius: 10, y: 5)
+        .shadow(color: CX.inkFixed.opacity(0.12), radius: 10, y: 5)
     }
 
     private var statsRow: some View {
@@ -152,14 +152,14 @@ struct MCQView: View {
                 Text("\(qCount(items.count)) · \(mastered) mastered").font(CX.body(14)).foregroundStyle(t.sub)
             }
             Spacer(minLength: 4)
-            CXBadge(actionIcon: "arrow.right", tone: t) {
-                Text(specialtyEmoji(name)).font(.system(size: 30))
+            CXBadge(actionIcon: "arrow.right", tone: t, disc: false) {
+                SpecialtySticker(specialty: name)
             }
         }
         .padding(.horizontal, 20).padding(.vertical, 18)
         .frame(maxWidth: .infinity, alignment: .leading)
         .cxTile(t.fill, pattern: t.pattern, corner: 26)
-        .shadow(color: CX.ink.opacity(0.12), radius: 10, y: 6)
+        .shadow(color: CX.inkFixed.opacity(0.12), radius: 10, y: 6)
         .rotationEffect(.degrees(CXTone.tilt(i)))
         .padding(.vertical, 2)
     }
@@ -237,9 +237,9 @@ struct MCQTopicView: View {
                                 Image(systemName: "play.fill")
                                 Text("Practise this topic")
                                 Image(systemName: "arrow.right")
-                            }.font(CX.heading(17)).foregroundStyle(.white)
+                            }.font(CX.heading(17)).foregroundStyle(CX.onCta)
                         }
-                        .buttonStyle(PushButtonStyle(face: CX.ink, lip: CX.ink))
+                        .buttonStyle(PushButtonStyle(face: CX.inkFill, lip: CX.inkFill))
                         .padding(.bottom, 4)
                     }
                     ForEach(Array(items.enumerated()), id: \.element.id) { i, m in
@@ -475,7 +475,7 @@ struct MCQSessionView: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .cxTile(Color(hex: 0xF7E6C4), pattern: .hatch, corner: 18, patternColor: CX.mustard)
+        .cxTile(CX.sand, pattern: .hatch, corner: 18, patternColor: CX.mustard)
         .transition(.move(edge: .bottom).combined(with: .opacity))
     }
 
@@ -486,9 +486,9 @@ struct MCQSessionView: View {
                 HStack(spacing: 10) {
                     Text(nextTitle)
                     Image(systemName: "arrow.right")
-                }.font(CX.heading(17)).foregroundStyle(.white)
+                }.font(CX.heading(17)).foregroundStyle(CX.onCta)
             }
-            .buttonStyle(PushButtonStyle(face: CX.ink, lip: CX.ink))
+            .buttonStyle(PushButtonStyle(face: CX.inkFill, lip: CX.inkFill))
             .padding(.horizontal, 18).padding(.bottom, 10).padding(.top, 6)
             .transition(.move(edge: .bottom).combined(with: .opacity))
         }
@@ -523,9 +523,9 @@ struct MCQSessionView: View {
             Text("\(answered) answered · \(correctCount) correct this session")
                 .font(CX.body(15)).foregroundStyle(CX.muted)
             Button { dismiss() } label: {
-                Text("Done").font(CX.heading(17)).foregroundStyle(.white)
+                Text("Done").font(CX.heading(17)).foregroundStyle(CX.onCta)
             }
-            .buttonStyle(PushButtonStyle(face: CX.ink, lip: CX.ink))
+            .buttonStyle(PushButtonStyle(face: CX.inkFill, lip: CX.inkFill))
             .padding(.top, 6)
         }
         .frame(maxWidth: .infinity).padding(.top, 40)

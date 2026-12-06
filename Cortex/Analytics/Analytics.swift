@@ -56,6 +56,8 @@ enum Analytics {
     /// sign-in / cold launch with a restored session.
     static func identify(_ id: String?, _ props: [String: Any] = [:]) {
         guard started, let id, !id.isEmpty else { return }
+        // Drop empty values so a missing email never blanks a stored one.
+        let props = props.filter { !(($0.value as? String)?.isEmpty ?? false) }
         PostHogSDK.shared.identify(id, userProperties: props.isEmpty ? nil : props)
     }
 
@@ -65,3 +67,4 @@ enum Analytics {
         PostHogSDK.shared.reset()
     }
 }
+

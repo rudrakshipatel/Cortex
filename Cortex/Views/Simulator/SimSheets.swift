@@ -47,6 +47,14 @@ struct SimMonitorSheet: View {
                             Text("LIVE MONITOR").font(Sim.mono(10, .semibold)).foregroundStyle(Sim.faint).tracking(1.5)
                             SimLiveMonitor(vitals: m.vitals)
                         }
+                        // Generalised scores the case states (GCS, APGAR, …).
+                        if !m.scores.isEmpty {
+                            VStack(alignment: .leading, spacing: 10) {
+                                Text("CLINICAL SCORES").font(Sim.mono(10, .semibold)).foregroundStyle(Sim.faint).tracking(1.5)
+                                SimClinicalScores(scores: m.scores)
+                            }
+                            .padding(.top, 6)
+                        }
                     } else {
                         Text("No data yet.").font(Sim.mono(12)).foregroundStyle(Sim.faint)
                     }
@@ -145,7 +153,7 @@ struct SimActSheet: View {
         return NavigationLink { dest() } label: {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
-                    Image(systemName: icon).font(.system(size: 18, weight: .semibold)).foregroundStyle(t.fill == CX.ink ? CX.ink : t.fill)
+                    Image(systemName: icon).font(.system(size: 18, weight: .semibold)).foregroundStyle(t.fill == CX.inkFill ? CX.inkFixed : t.fill)
                         .frame(width: 44, height: 44).background(Circle().fill(Color.white))
                     Spacer()
                     Image(systemName: "arrow.right").font(.system(size: 12, weight: .bold))
@@ -160,7 +168,7 @@ struct SimActSheet: View {
             .frame(maxWidth: .infinity, minHeight: 150, alignment: .leading)
             .padding(16)
             .cxTile(t.fill, pattern: t.pattern, corner: 22)
-            .shadow(color: CX.ink.opacity(0.10), radius: 8, y: 4)
+            .shadow(color: CX.inkFixed.opacity(0.10), radius: 8, y: 4)
         }.buttonStyle(PressStyle())
     }
 }
@@ -225,14 +233,14 @@ struct SimDrVixSheet: View {
     private func bubble(_ line: SimMentorLine) -> some View {
         HStack {
             if !line.fromMentor { Spacer(minLength: 40) }
-            Text(line.text).font(CX.body(15)).foregroundStyle(line.fromMentor ? CX.ink : CX.cream)
+            Text(line.text).font(CX.body(15)).foregroundStyle(line.fromMentor ? CX.inkFixed : CX.onCtaCream)
                 .multilineTextAlignment(.leading)
                 .padding(.horizontal, 14).padding(.vertical, 11)
                 .background {
                     if line.fromMentor {
                         CXTileBackground(color: CX.mustard, pattern: .hatch, corner: 18)
                     } else {
-                        RoundedRectangle(cornerRadius: 18, style: .continuous).fill(CX.ink)
+                        RoundedRectangle(cornerRadius: 18, style: .continuous).fill(CX.cta)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: line.fromMentor ? .leading : .trailing)
@@ -252,9 +260,9 @@ struct SimDrVixSheet: View {
             Button { ask(draft) } label: {
                 let empty = draft.trimmingCharacters(in: .whitespaces).isEmpty || store.busy
                 Image(systemName: "arrow.up").font(.system(size: 17, weight: .bold))
-                    .foregroundStyle(CX.cream)
+                    .foregroundStyle(CX.onCta)
                     .frame(width: 42, height: 42)
-                    .background(Circle().fill(CX.ink.opacity(empty ? 0.35 : 1)))
+                    .background(Circle().fill(CX.cta.opacity(empty ? 0.35 : 1)))
             }.buttonStyle(.plain).disabled(draft.trimmingCharacters(in: .whitespaces).isEmpty || store.busy)
         }.padding(.horizontal, 16).padding(.bottom, 12).padding(.top, 6)
     }
@@ -489,7 +497,7 @@ struct SimDebriefView: View {
                         .transition(.opacity)
                 } else {
                     // LOADING — Dr. Vix is reviewing the case.
-                    SimDebriefLoadingView(onClose: onClose)
+                    SimDebriefLoadingView(store: store, onClose: onClose)
                         .transition(.opacity)
                 }
             }.padding(.horizontal, 20).padding(.vertical, 18)
@@ -842,179 +850,6 @@ struct SimFlowLayout: Layout {
             s.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(sz))
             x += sz.width + spacing; lineH = max(lineH, sz.height)
         }
-    }
-}
-
-// MARK: - Debrief loading experience ("Dr. Vix at work")
-//
-// Replaces the bare spinner while the backend scores the case (~5–10s). A warm,
-// on-brand scene: Dr. Vix (thinking) in a soft pulsing halo, a scanning ECG
-// trace, a focus glyph that tracks the current review stage, and contextual
-// messages that rotate on a loop (NOT a fake progress bar — they cycle forever
-// so the wait never looks stalled if the backend is slow). Honours Reduce Motion,
-// and after a long wait reveals a gentle escape so the user is never trapped.
-private struct SimDebriefLoadingView: View {
-    var onClose: () -> Void
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    /// (focus glyph, message) for each review stage — looped, not monotonic.
-    private let stages: [(icon: String, text: String)] = [
-        ("stethoscope",                "Reviewing your clinical approach…"),
-        ("text.bubble.fill",           "Evaluating your history-taking…"),
-        ("flask.fill",                 "Analysing your investigation choices…"),
-        ("brain.head.profile",         "Checking your clinical reasoning…"),
-        ("checkmark.seal.fill",        "Preparing your performance feedback…"),
-    ]
-    private let ticker = Timer.publish(every: 2.2, on: .main, in: .common).autoconnect()
-
-    @State private var stage = 0
-    @State private var pulse = false
-    @State private var breathe = false
-    @State private var showEscape = false
-
-    var body: some View {
-        VStack(spacing: 20) {
-            drVixScene
-            if !reduceMotion {
-                SimECGLine().frame(height: 42).padding(.horizontal, 24)
-            }
-            message
-            dots
-            Text("Dr. Vix is reviewing your case")
-                .font(Sim.mono(11)).foregroundStyle(Sim.faint)
-            if showEscape {
-                Button(action: onClose) {
-                    Text("Taking longer than usual — tap to close")
-                        .font(Sim.mono(11, .semibold)).foregroundStyle(Sim.dim)
-                        .underline()
-                }
-                .buttonStyle(.plain)
-                .transition(.opacity)
-                .padding(.top, 2)
-            }
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.top, 26)
-        .onAppear {
-            pulse = true; breathe = true
-            // A gentle escape appears only after a long wait (never traps the user).
-            DispatchQueue.main.asyncAfter(deadline: .now() + 22) {
-                withAnimation(.easeInOut(duration: 0.4)) { showEscape = true }
-            }
-        }
-        .onReceive(ticker) { _ in
-            withAnimation(reduceMotion ? .easeInOut(duration: 0.4) : .spring(response: 0.5, dampingFraction: 0.8)) {
-                stage = (stage + 1) % stages.count
-            }
-        }
-    }
-
-    // Dr. Vix in a soft halo, with a focus glyph badge tracking the stage.
-    private var drVixScene: some View {
-        ZStack {
-            if !reduceMotion {
-                ForEach(0..<2, id: \.self) { i in
-                    Circle()
-                        .stroke(Sim.accent.opacity(0.22), lineWidth: 2)
-                        .frame(width: 150, height: 150)
-                        .scaleEffect(pulse ? 1.3 : 0.85)
-                        .opacity(pulse ? 0 : 0.7)
-                        .animation(.easeOut(duration: 2.4).repeatForever(autoreverses: false).delay(Double(i) * 0.9), value: pulse)
-                }
-            }
-            Circle().fill(Sim.accent.opacity(0.10)).frame(width: 140, height: 140)
-            VixClip(anim: .thinking, size: 132, fallback: .idea)
-                .scaleEffect(reduceMotion ? 1 : (breathe ? 1.035 : 0.975))
-                .animation(reduceMotion ? nil : .easeInOut(duration: 1.7).repeatForever(autoreverses: true), value: breathe)
-            // Focus glyph badge — the organ/record Dr. Vix is examining right now.
-            Image(systemName: stages[stage].icon)
-                .font(.system(size: 18, weight: .bold)).foregroundStyle(.white)
-                .frame(width: 42, height: 42)
-                .background(Sim.accent, in: Circle())
-                .overlay(Circle().stroke(Sim.card, lineWidth: 3))
-                .id("glyph\(stage)")
-                .transition(.scale.combined(with: .opacity))
-                .offset(x: 48, y: 48)
-        }
-        .frame(width: 170, height: 170)
-    }
-
-    private var message: some View {
-        Text(stages[stage].text)
-            .font(Sim.title(16, .semibold)).foregroundStyle(Sim.dim)
-            .multilineTextAlignment(.center)
-            .frame(maxWidth: .infinity)
-            .padding(.horizontal, 24)
-            .id("msg\(stage)")
-            .transition(reduceMotion
-                ? .opacity
-                : .asymmetric(insertion: .opacity.combined(with: .move(edge: .bottom)),
-                              removal: .opacity.combined(with: .move(edge: .top))))
-    }
-
-    private var dots: some View {
-        HStack(spacing: 7) {
-            ForEach(0..<3, id: \.self) { i in
-                Circle().fill(Sim.accent)
-                    .frame(width: 7, height: 7)
-                    .scaleEffect(reduceMotion ? 1 : (breathe ? 1 : 0.5))
-                    .opacity(reduceMotion ? 0.6 : (breathe ? 1 : 0.35))
-                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.6).repeatForever(autoreverses: true).delay(Double(i) * 0.18), value: breathe)
-            }
-        }
-    }
-}
-
-// A warm, continuously-scanning ECG trace (purely decorative — no progress meaning).
-private struct SimECGLine: View {
-    @State private var x: CGFloat = -0.4
-    var body: some View {
-        GeometryReader { geo in
-            SimECGShape()
-                .stroke(Sim.accent.opacity(0.25), style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
-                .overlay(
-                    SimECGShape()
-                        .stroke(Sim.accent, style: StrokeStyle(lineWidth: 2.6, lineCap: .round, lineJoin: .round))
-                        .shadow(color: Sim.accent.opacity(0.6), radius: 5)
-                        .mask(
-                            LinearGradient(colors: [.clear, .white, .white, .clear], startPoint: .leading, endPoint: .trailing)
-                                .frame(width: geo.size.width * 0.42)
-                                .offset(x: x * geo.size.width)
-                        )
-                )
-        }
-        .onAppear {
-            withAnimation(.linear(duration: 2.2).repeatForever(autoreverses: false)) { x = 1.4 }
-        }
-    }
-}
-
-// Three PQRST complexes drawn across the width.
-private struct SimECGShape: Shape {
-    func path(in rect: CGRect) -> Path {
-        var p = Path()
-        let midY = rect.midY, h = rect.height, w = rect.width
-        let beats = 3
-        let bw = w / CGFloat(beats)
-        p.move(to: CGPoint(x: 0, y: midY))
-        for b in 0..<beats {
-            let x0 = CGFloat(b) * bw
-            p.addLine(to: CGPoint(x: x0 + bw * 0.14, y: midY))
-            // P wave
-            p.addQuadCurve(to: CGPoint(x: x0 + bw * 0.28, y: midY),
-                           control: CGPoint(x: x0 + bw * 0.21, y: midY - h * 0.14))
-            p.addLine(to: CGPoint(x: x0 + bw * 0.36, y: midY))
-            // QRS complex
-            p.addLine(to: CGPoint(x: x0 + bw * 0.40, y: midY + h * 0.12))
-            p.addLine(to: CGPoint(x: x0 + bw * 0.45, y: midY - h * 0.46))
-            p.addLine(to: CGPoint(x: x0 + bw * 0.50, y: midY + h * 0.24))
-            p.addLine(to: CGPoint(x: x0 + bw * 0.55, y: midY))
-            // T wave
-            p.addQuadCurve(to: CGPoint(x: x0 + bw * 0.82, y: midY),
-                           control: CGPoint(x: x0 + bw * 0.685, y: midY - h * 0.24))
-            p.addLine(to: CGPoint(x: x0 + bw, y: midY))
-        }
-        return p
     }
 }
 

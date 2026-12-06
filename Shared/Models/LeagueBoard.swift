@@ -63,7 +63,7 @@ extension Seed {
 
     private static let leagueTints: [Color] = [
         CX.orange, CX.teal, CX.blue, CX.mustard,
-        Color(hex: 0x7A4E7E), Color(hex: 0x4F8E8B), CX.ink,
+        Color(hex: 0x7A4E7E), Color(hex: 0x4F8E8B), CX.inkFill,
     ]
 
     /// A stable avatar colour derived from a player's id (FNV-1a hash).

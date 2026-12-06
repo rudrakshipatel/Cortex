@@ -117,7 +117,7 @@ struct CaseFlow: View {
                 .foregroundStyle(CX.ink).frame(width: 48, height: 48)
                 .background(CX.card, in: Circle())
                 .overlay(Circle().stroke(CX.ink, lineWidth: 1.5))
-                .shadow(color: CX.navy.opacity(0.12), radius: 6, y: 3)
+                .shadow(color: CX.inkFixed.opacity(0.12), radius: 6, y: 3)
         }.buttonStyle(PressStyle())
     }
 
@@ -136,9 +136,9 @@ struct CaseFlow: View {
             }
             Spacer()
             Text(clinicalCase.specialty.uppercased())
-                .font(.system(size: 11, weight: .bold)).kerning(1.4).foregroundStyle(CX.cream)
+                .font(.system(size: 11, weight: .bold)).kerning(1.4).foregroundStyle(CX.onCtaCream)
                 .padding(.horizontal, 14).padding(.vertical, 8)
-                .background(CX.ink, in: Capsule())
+                .background(CX.cta, in: Capsule())
             Spacer()
             Button { speech.toggle(spokenText) } label: {
                 Image(systemName: speech.speaking ? "speaker.wave.3.fill" : "speaker.wave.2.fill")
@@ -293,8 +293,8 @@ private struct InfoStep: View {
                 if page >= cards.count - 1 {
                     Button { onNext() } label: {
                         HStack(spacing: 8) {
-                            Text("Order Tests").font(CX.heading(18)).foregroundStyle(.white)
-                            Image(systemName: "arrow.right").foregroundStyle(.white)
+                            Text("Order Tests").font(CX.heading(18)).foregroundStyle(CX.onCta)
+                            Image(systemName: "arrow.right").foregroundStyle(CX.onCta)
                         }.frame(maxWidth: .infinity).padding(.vertical, 4)
                     }.buttonStyle(PushButtonStyle(face: CX.orange, lip: CX.orangeDark))
                 } else {
@@ -316,9 +316,9 @@ private struct InfoStep: View {
     private func pageArrow(_ icon: String, filled: Bool, enabled: Bool, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: icon).font(.system(size: 20, weight: .bold))
-                .foregroundStyle(filled ? CX.cream : (enabled ? CX.ink : CX.hairline))
+                .foregroundStyle(filled ? CX.onCtaCream : (enabled ? CX.ink : CX.hairline))
                 .frame(width: 54, height: 54)
-                .background(filled ? AnyShapeStyle(CX.ink) : AnyShapeStyle(Color.clear), in: Circle())
+                .background(filled ? AnyShapeStyle(CX.cta) : AnyShapeStyle(Color.clear), in: Circle())
                 .overlay(Circle().stroke(enabled ? CX.ink : CX.hairline, lineWidth: 1.5))
         }
         .buttonStyle(PressStyle())
@@ -362,7 +362,7 @@ private struct InfoStep: View {
                     VStack(alignment: .leading, spacing: 12) {
                         ForEach(c.bullets, id: \.self) { b in
                             HStack(alignment: .top, spacing: 10) {
-                                Circle().fill(CX.navy).frame(width: 7, height: 7).padding(.top, 7)
+                                Circle().fill(CX.ink).frame(width: 7, height: 7).padding(.top, 7)
                                 Text(b).font(CX.body(16)).foregroundStyle(CX.navy)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
@@ -532,7 +532,7 @@ private struct TestsStep: View {
             Button(added ? "Remove" : "Add to Tray") {
                 withAnimation { if added { session.tray.removeAll { $0 == t } } else { session.tray.append(t) } }
             }
-            .font(CX.label(14)).foregroundStyle(added ? .white : CX.orange)
+            .font(CX.label(14)).foregroundStyle(added ? CX.onCta : Color.dyn(0xC4432F, 0xF0907A))
             .padding(.horizontal, 16).padding(.vertical, 9)
             .background(added ? AnyShapeStyle(CX.orangeButton) : AnyShapeStyle(CX.orangeSoft), in: Capsule())
         }
@@ -749,7 +749,7 @@ private struct TreatmentStep: View {
                     else { session.treatmentTray.append(t) }
                 }
             }
-            .font(CX.label(14)).foregroundStyle(added ? CX.navySoft : .white)
+            .font(CX.label(14)).foregroundStyle(added ? CX.navySoft : CX.onCta)
             .padding(.horizontal, 16).padding(.vertical, 9)
             .background(added ? AnyShapeStyle(CX.hairline) : AnyShapeStyle(CX.orangeButton), in: Capsule())
         }
@@ -814,7 +814,6 @@ private struct OutcomeStep: View {
     var onboarding = false
     var onDone: () -> Void
     @State private var showPro = false
-    @State private var signingIn = false
     @State private var showAI = false
 
     /// Overall verdict for the SOLVED badge + celebratory narrative: the attempt
@@ -1014,43 +1013,16 @@ private struct OutcomeStep: View {
     }
 
     /// Shown when a server case is finished but no player is signed in — grading
-    /// happens securely on the server, so we need a session first.
+    /// happens securely on the server, so we need a session first. Same sign-in
+    /// page as everywhere else (Apple, Google or email); once signed in the case
+    /// is re-graded and the result revealed.
     private var signInPrompt: some View {
-        VStack(spacing: 18) {
-            Spacer()
-            VixClip(anim: .wave, size: 140)
-            Text("Sign in to see your score")
-                .font(CX.title(22)).foregroundStyle(CX.navy).multilineTextAlignment(.center)
-            Text("Cases are graded securely on our server, so you'll need to be signed in to get your result.")
-                .font(CX.body(14)).foregroundStyle(CX.navySoft)
-                .multilineTextAlignment(.center).padding(.horizontal, 32)
-            if signingIn {
-                ProgressView().controlSize(.large).tint(CX.teal).padding(.top, 6)
-            } else {
-                VStack(spacing: 12) {
-                    signInButton("Sign in with Google", "g.circle.fill", "google")
-                    signInButton("Sign in with Apple", "applelogo", "apple")
-                }.padding(.horizontal, 32).padding(.top, 6)
-            }
-            Spacer()
-        }.frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    private func signInButton(_ title: String, _ icon: String, _ provider: String) -> some View {
-        Button {
-            signingIn = true
-            Task {
-                _ = try? await SupabaseService.shared.signInWithOAuth(provider: provider)
-                await session.gradeRemotely()   // re-grade; reveals on success, re-prompts if cancelled
-                signingIn = false
-            }
-        } label: {
-            HStack(spacing: 10) {
-                Image(systemName: icon); Text(title).font(CX.heading(16))
-            }
-            .frame(maxWidth: .infinity).padding(.vertical, 14).foregroundStyle(.white)
-        }
-        .buttonStyle(PushButtonStyle(face: CX.navy, lip: Color.black.opacity(0.4)))
+        OnbSignInScreen(
+            onDone: { Task { await session.gradeRemotely() } },
+            showStartHere: false,
+            title: "Sign in to see your *score*.",
+            subtitle: "Cases are graded securely on our server. Sign in to get your result, and keep your plan, scores and notes saved.",
+            onClose: onDone)
     }
 
     private var content: some View {
@@ -1149,7 +1121,7 @@ private struct OutcomeStep: View {
             Image(systemName: correct ? "checkmark.seal.fill" : "xmark.circle.fill")
             Text(correct ? "SOLVED" : "NOT SOLVED")
         }
-        .font(CX.label(14)).foregroundStyle(.white)
+        .font(CX.label(14)).foregroundStyle(correct ? Color.white : CX.onCta)
         .padding(.horizontal, 16).padding(.vertical, 8)
         .background(correct ? CX.tealButton : CX.orangeButton, in: Capsule())
         .bounceIn()
@@ -1197,7 +1169,7 @@ private struct OutcomeStep: View {
                     HStack(spacing: 8) {
                         Image(systemName: "crown.fill"); Text("Upgrade to Pro")
                     }
-                    .font(CX.heading(16)).foregroundStyle(.white)
+                    .font(CX.heading(16)).foregroundStyle(CX.onCta)
                     .frame(maxWidth: .infinity).padding(.vertical, 12)
                     .background(CX.orangeButton, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
@@ -1587,7 +1559,7 @@ private struct CaseReviewCard: View {
                 }
                 ForEach(items, id: \.self) { item in
                     HStack(alignment: .top, spacing: 8) {
-                        Circle().fill(CX.navy).frame(width: 6, height: 6).padding(.top, 7)
+                        Circle().fill(CX.ink).frame(width: 6, height: 6).padding(.top, 7)
                         Text(item).font(CX.body(15)).foregroundStyle(CX.navy)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -1741,7 +1713,7 @@ private struct HistoryReview: View {
                         Text(card.title).font(CX.heading(18)).foregroundStyle(CX.teal)
                         ForEach(card.bullets, id: \.self) { b in
                             HStack(alignment: .top, spacing: 8) {
-                                Circle().fill(CX.navy).frame(width: 6, height: 6).padding(.top, 7)
+                                Circle().fill(CX.ink).frame(width: 6, height: 6).padding(.top, 7)
                                 Text(b).font(CX.body(15)).foregroundStyle(CX.navy)
                                     .fixedSize(horizontal: false, vertical: true)
                             }

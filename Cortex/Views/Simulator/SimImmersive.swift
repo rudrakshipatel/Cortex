@@ -17,7 +17,7 @@ enum Sim {
     static let hair    = CX.hairline
     static let accent  = CX.tomato                 // brand / orb
     static let accentDk = CX.orangeDark
-    static let primary = CX.ink                    // primary CTA
+    static let primary = CX.cta                    // primary CTA
     static let primaryDk = Color(hex: 0x120C18)
     static let ok      = CX.olive                  // "good" vitals
     static let warn    = CX.mustard
@@ -82,7 +82,7 @@ struct SimBubble: View {
                 Circle().fill(CX.tomato)
                     .frame(width: 12, height: 12)
                     .offset(x: size * 0.44 + dx * 1.5, y: -size * 0.30 + dy)
-                Circle().fill(CX.ink.opacity(0.85))
+                Circle().fill(CX.inkFill.opacity(0.85))
                     .frame(width: 7, height: 7)
                     .offset(x: -size * 0.42 - dx, y: size * 0.36 - dy * 1.4)
             }
@@ -170,7 +170,7 @@ struct SimToneChip: View {
     var body: some View {
         Button(action: action) {
             Text(text).font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(selected ? (tone.fill == CX.mustard ? CX.ink : .white) : tone.deep)
+                .foregroundStyle(selected ? (tone.fill == CX.mustard ? CX.inkFixed : .white) : tone.deep)
                 .padding(.horizontal, 16).padding(.vertical, 10)
                 .background(Capsule().fill(selected ? tone.fill : CX.paper))
                 .overlay(Capsule().stroke(tone.fill, lineWidth: 2))
@@ -186,7 +186,7 @@ struct SimToneIcon: View {
     var size: CGFloat = 44
     var body: some View {
         Image(systemName: icon).font(.system(size: size * 0.4, weight: .semibold))
-            .foregroundStyle(tone.fill == CX.mustard ? CX.ink : .white)
+            .foregroundStyle(tone.fill == CX.mustard ? CX.inkFixed : .white)
             .frame(width: size, height: size)
             .background(CXTileBackground(color: tone.fill, pattern: tone.pattern, corner: size / 2))
     }
@@ -197,6 +197,6 @@ extension View {
     func simOutlinedCard(_ tone: CXTone, corner: CGFloat = 20) -> some View {
         background(CX.paper, in: RoundedRectangle(cornerRadius: corner, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: corner, style: .continuous).stroke(tone.fill, lineWidth: 2))
-            .shadow(color: CX.ink.opacity(0.04), radius: 8, y: 4)
+            .shadow(color: CX.inkFixed.opacity(0.04), radius: 8, y: 4)
     }
 }

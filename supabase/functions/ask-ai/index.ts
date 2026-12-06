@@ -23,7 +23,7 @@ const json = (body: unknown, status = 200) =>
 /// System prompt that scopes the tutor to the case the player just finished.
 function systemPrompt(caseContext: string): string {
   return [
-    "You are a friendly clinical-reasoning tutor inside a medical training game called Cortex.",
+    "You are a friendly clinical-reasoning tutor inside a medical training app called Curion.",
     "A trainee has just finished the case below and wants to clear their doubts.",
     "Explain clearly and concisely, teach the reasoning, and stay focused on THIS case unless they ask to generalise.",
     "Use short paragraphs or bullet points. Avoid overly long answers.",

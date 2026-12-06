@@ -77,6 +77,10 @@ struct SimMonitor {
     var conversation: [SimTranscriptLine]
     /// 0–100 — the patient's current confidence/trust in the doctor.
     var patientConfidence: Int?
+    /// Generalised bedside scores the case states (GCS, APGAR, AVPU, pain, NEWS2 …),
+    /// shown under the Live Monitor. Falls back to GCS / pain / BMI in the vitals
+    /// for servers that don't send `scores` yet.
+    var scores: [SimClinicalScore]
 
     init?(_ d: [String: Any]?) {
         guard let d else { return nil }
@@ -108,6 +112,12 @@ struct SimMonitor {
             SimTimelineEntry(title: $0["title"] as? String ?? "", detail: $0["detail"] as? String ?? "")
         }
         latestPatientLine = d["latestPatientLine"] as? String
+        var sc = (d["scores"] as? [[String: Any]] ?? []).compactMap(SimClinicalScore.init)
+        let have = Set(sc.map(\.name))
+        if !have.contains("GCS"), let g = vitals.gcs { sc.insert(SimClinicalScore(name: "GCS", value: "\(g)", max: 15), at: 0) }
+        if !have.contains("Pain score"), let p = vitals.painScore { sc.append(SimClinicalScore(name: "Pain score", value: "\(p)", max: 10)) }
+        if !have.contains("BMI"), let b = vitals.bmi { sc.append(SimClinicalScore(name: "BMI", value: String(format: "%.1f", b), detail: "kg/m²")) }
+        scores = sc
         conversation = (d["conversation"] as? [[String: Any]] ?? []).compactMap { row in
             let text = (row["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty else { return nil }

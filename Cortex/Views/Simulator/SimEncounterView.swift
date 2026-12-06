@@ -23,6 +23,8 @@ struct SimEncounterView: View {
     @State private var showAct = false
     @State private var showDrVix = false
     @State private var draft = ""
+    /// Transcript lines already present when the encounter opened (shown in full, not re-animated).
+    @State private var preexistingLines: Set<UUID>?
     @State private var confirmEnd = false
     /// True while the "Ask the patient" field is focused (keyboard up). When typing
     /// we collapse the avatar + action buttons so the conversation and the text box
@@ -40,6 +42,8 @@ struct SimEncounterView: View {
     @StateObject private var walkthrough = SimWalkthrough()
     /// True while the walkthrough (not the user) is holding the Perform sheet open.
     @State private var tourOpenedPerform = false
+    /// DEBUG marketing demo: open one sheet on appear ("chart", "act", "drvix").
+    var demoSheet: String? = nil
 
     var body: some View {
         ZStack {
@@ -64,12 +68,17 @@ struct SimEncounterView: View {
                 remaining = total
             }
             store.waveform.start()
+            if let sheet = demoSheet {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                    showChart = sheet == "chart"; showAct = sheet == "act"; showDrVix = sheet == "drvix"; showMonitor = sheet == "monitor"
+                }
+            }
             // First-case walkthrough: start once the encounter has laid out. The mic
             // copy depends on the voice lock, so compute it at start time, by which
             // point the active case is definitely set.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) {
                 walkthrough.micLocked = (!app.isPro && store.activeCase?.isFree == true)
-                walkthrough.startIfNeeded()
+                if !store.demoMode { walkthrough.startIfNeeded() }
             }
         }
         .onDisappear { store.waveform.stop() }
@@ -99,6 +108,8 @@ struct SimEncounterView: View {
                 showAct = false; showChart = false; showMonitor = false; showTranscript = false; showDrVix = false
                 // Solving the free case consumes it — it's Pro-locked from now on.
                 if store.activeCase?.isFree == true { app.markFreeSimCaseUsed() }
+                // Show the balance the case left behind (it may have run down to 0).
+                Task { await SupabaseService.shared.refreshCredits() }
                 // The case reached its debrief — it's finished, so there's nothing to resume.
                 app.clearSimInProgress()
                 UserDefaults.standard.removeObject(forKey: Self.remainEncKey)
@@ -266,7 +277,7 @@ struct SimEncounterView: View {
             if store.transcript.isEmpty {
                 VStack(spacing: 8) {
                     Text("“\(store.activeCase?.chiefComplaint ?? "")”")
-                        .font(Sim.title(17)).foregroundStyle(CX.ink)
+                        .font(Sim.title(17)).foregroundStyle(CX.inkFixed)
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, 18).padding(.vertical, 14)
                         .cxTile(CX.mustard, pattern: .hatch, corner: 22)
@@ -281,7 +292,7 @@ struct SimEncounterView: View {
                 ScrollViewReader { proxy in
                     ScrollView(showsIndicators: false) {
                         VStack(alignment: .leading, spacing: 12) {
-                            ForEach(store.transcript) { scriptLine($0) }
+                            ForEach(store.transcript) { scriptLine($0, proxy: proxy) }
                             Color.clear.frame(height: 1).id("SCRIPT_END")
                         }
                         .padding(.horizontal, 20).padding(.vertical, 10)
@@ -301,22 +312,32 @@ struct SimEncounterView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // Lines already on screen when the encounter opens show in full; only
+        // lines added from now on write themselves in word by word.
+        .onAppear { if preexistingLines == nil { preexistingLines = Set(store.transcript.map(\.id)) } }
     }
 
-    private func scriptLine(_ line: SimTranscriptLine) -> some View {
+    private func scriptLine(_ line: SimTranscriptLine, proxy: ScrollViewProxy) -> some View {
         let isDoctor: Bool = { if case .doctor = line.speaker { return true }; return false }()
+        // Word-by-word pace: the doctor's own question plays back briskly; the
+        // patient's reply runs at speaking pace while the voice is on (quicker
+        // when the history is being typed).
+        let interval = isDoctor ? 0.085 : (store.micOn ? 0.27 : 0.12)
+        let animate = preexistingLines.map { !$0.contains(line.id) } ?? false
         // Chat bubbles: the patient speaks in mustard (serif), the doctor in ink.
         return HStack(spacing: 0) {
             if isDoctor { Spacer(minLength: 48) }
             VStack(alignment: isDoctor ? .trailing : .leading, spacing: 4) {
                 Text(isDoctor ? "YOU" : patientName.uppercased())
                     .cxKicker(isDoctor ? CX.muted : CX.orangeDark, size: 9)
-                Text(line.text)
-                    .font(isDoctor ? CX.body(15) : CX.serif(16, .medium))
-                    .foregroundStyle(isDoctor ? CX.cream : CX.ink)
+                SimWordReveal(text: line.text,
+                              font: isDoctor ? CX.body(15) : CX.serif(16, .medium),
+                              color: isDoctor ? CX.onCtaCream : CX.inkFixed,
+                              interval: interval, animate: animate,
+                              onGrow: { withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) { proxy.scrollTo("SCRIPT_END", anchor: .bottom) } })
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 14).padding(.vertical, 10)
-                    .background(isDoctor ? CX.ink : CX.mustard,
+                    .background(isDoctor ? CX.cta : CX.mustard,
                                 in: RoundedRectangle(cornerRadius: 18, style: .continuous))
             }
             if !isDoctor { Spacer(minLength: 48) }
@@ -374,9 +395,9 @@ struct SimEncounterView: View {
                 Button(action: send) {
                     let empty = draft.trimmingCharacters(in: .whitespaces).isEmpty || store.busy
                     Image(systemName: "arrow.up").font(.system(size: 17, weight: .bold))
-                        .foregroundStyle(CX.cream)
+                        .foregroundStyle(CX.onCta)
                         .frame(width: 42, height: 42)
-                        .background(Circle().fill(CX.ink.opacity(empty ? 0.35 : 1)))
+                        .background(Circle().fill(CX.cta.opacity(empty ? 0.35 : 1)))
                         .animation(.easeOut(duration: 0.15), value: empty)
                 }.buttonStyle(.plain).disabled(draft.trimmingCharacters(in: .whitespaces).isEmpty || store.busy)
             }
@@ -439,7 +460,7 @@ struct SimEncounterView: View {
                                   tint: Sim.text, fill: Sim.card, bordered: true) { showChart = true }
                         .simTourTarget(.chart)
                     rectBarButton(icon: "bolt.fill", label: "PERFORM",
-                                  tint: .white, fill: Sim.primary, bordered: false) { showAct = true }
+                                  tint: CX.onCta, fill: Sim.primary, bordered: false) { showAct = true }
                         .simTourTarget(.perform)
                 }
                 Button { confirmEnd = true } label: {

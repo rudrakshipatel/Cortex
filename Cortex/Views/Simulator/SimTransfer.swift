@@ -139,11 +139,11 @@ struct SimTransferView: View {
             Task { await store.transfer(destination: dest, handover: note) }
         } label: {
             HStack {
-                if store.busy { ProgressView().tint(.white) }
+                if store.busy { ProgressView().tint(CX.onCta) }
                 Image(systemName: "arrow.up.forward.square.fill")
                 Text("Transfer & get debrief").font(Sim.title(16, .bold))
             }
-            .foregroundStyle(.white)
+            .foregroundStyle(canTransfer ? CX.onCta : Color.white)
             .frame(maxWidth: .infinity).padding(.vertical, 15)
             .background(canTransfer ? Sim.primary : Sim.faint, in: Capsule())
         }

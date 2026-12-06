@@ -15,7 +15,11 @@
 // AI credits:
 //   • Credit top-up packs are consumables (NON_RENEWING_PURCHASE, no entitlement).
 //     They add PAID credits, once per store transaction id, and never touch Pro.
-//   • Any Pro-activating event starts / refreshes the 1,000-credit monthly allowance.
+//   • Trial start (INITIAL_PURCHASE, period_type TRIAL): monthly plan's 3-day trial
+//     gets 50 credits, yearly plan's 7-day trial gets 100.
+//   • A paid purchase or renewal (incl. trial → paid conversion) starts a fresh
+//     1,000-credit period (10 or fewer leftover credits carry over).
+//   • Any other Pro event just refreshes (or lapses) the allowance.
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
@@ -33,8 +37,13 @@ const TOPUPS: Record<string, number> = {
   "com.docriddles.cortex.credits1000": 1000,
   "com.docriddles.cortex.credits2000": 2000,
 };
-// Event types that end access.
-const INACTIVE = new Set(["CANCELLATION", "EXPIRATION", "BILLING_ISSUE", "SUBSCRIPTION_PAUSED"]);
+// Event types that end access right away.
+const INACTIVE = new Set(["EXPIRATION", "SUBSCRIPTION_PAUSED"]);
+// Access continues until expiration_at: CANCELLATION = auto-renew turned off
+// (they keep Pro for the period they paid for); BILLING_ISSUE = Apple is retrying
+// the payment (grace period). EXPIRATION is what actually ends Pro. For a refund,
+// RevenueCat sets expiration_at to the refund time, so it ends immediately.
+const UNTIL_EXPIRY = new Set(["CANCELLATION", "BILLING_ISSUE"]);
 
 Deno.serve(async (req) => {
   if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
@@ -81,11 +90,14 @@ Deno.serve(async (req) => {
   if (entitlements.length && !entitlements.includes("pro")) return json({ ok: true, ignored: "not pro" });
   if (!isUuid) return json({ ok: true, ignored: "anonymous app_user_id" });
 
-  const active = ACTIVE.has(type) ? true : INACTIVE.has(type) ? false : null;
-  if (active === null) return json({ ok: true, ignored: type });
-
   const expMs = ev["expiration_at_ms"] as number | undefined;
   const expires_at = expMs ? new Date(expMs).toISOString() : null;
+
+  const active = ACTIVE.has(type) ? true
+    : INACTIVE.has(type) ? false
+    : UNTIL_EXPIRY.has(type) ? (!!expMs && expMs > Date.now())
+    : null;
+  if (active === null) return json({ ok: true, ignored: type });
 
   const { error } = await admin.from("subscribers").upsert({
     user_id: appUserId,
@@ -97,8 +109,24 @@ Deno.serve(async (req) => {
   }, { onConflict: "user_id" });
 
   if (error) { console.error("subscribers upsert", error); return json({ error: "db" }, 500); }
-  // Start / refresh the monthly 1,000-credit allowance (or lapse it) right away.
-  const { error: credErr } = await admin.rpc("credits_refresh", { p_user: appUserId });
-  if (credErr) console.error("credits_refresh", credErr);
+  // Credits: trial grant / fresh paid period, or refresh (lapse) the allowance.
+  if (active && (type === "INITIAL_PURCHASE" || type === "RENEWAL")) {
+    const isTrial = String(ev["period_type"] ?? "") === "TRIAL";
+    const boughtMs = ev["purchased_at_ms"] as number | undefined;
+    // Yearly plan → 7-day trial (100 credits); monthly → 3-day trial (50).
+    const yearly = /year|annual/i.test(productId)
+      || (!!expMs && !!boughtMs && expMs - boughtMs >= 5 * 86_400_000);
+    const { error: credErr } = await admin.rpc("credits_on_subscription", {
+      p_user: appUserId,
+      p_event_id: String(ev["id"] ?? ""),
+      p_trial: isTrial,
+      p_trial_credits: yearly ? 100 : 50,
+      p_trial_end: expires_at,
+    });
+    if (credErr) console.error("credits_on_subscription", credErr);
+  } else {
+    const { error: credErr } = await admin.rpc("credits_refresh", { p_user: appUserId });
+    if (credErr) console.error("credits_refresh", credErr);
+  }
   return json({ ok: true, user: appUserId, active });
 });

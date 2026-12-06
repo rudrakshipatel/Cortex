@@ -90,6 +90,9 @@ export interface MonitorSnapshot {
   /** Full doctor/patient conversation so far (in order) — lets the client restore
    *  the on-screen transcript when an encounter is resumed after being left. */
   conversation: { speaker: string; text: string }[];
+  /** Generalised bedside scores the case states (GCS, APGAR, AVPU, pain, NEWS2,
+   *  BMI …), shown under the Live Monitor. GCS / pain follow the live vitals. */
+  scores: { name: string; value: string; max?: number; detail?: string }[];
   /** Chronological, student-facing event stream for the Chart's Timeline —
    *  ordered exactly as things happened (by event seq), so a question asked
    *  last appears last. */
@@ -139,7 +142,23 @@ export class Orchestrator {
       latestPatientLine: latest ? String((latest.data as { text?: string }).text ?? "") : undefined,
       conversation: this.conversation().map((t) => ({ speaker: t.speaker, text: t.text })),
       timeline: this.buildTimeline(),
+      scores: this.liveScores(),
     };
+  }
+
+  /** The case's clinical scores, with GCS / pain updated from the live vitals
+   *  (the physiology engine moves them as the patient worsens or improves). */
+  private liveScores(): MonitorSnapshot["scores"] {
+    const s = this.engine.getState();
+    const base = this.engine.getCaseTruth().clinicalScores ?? [];
+    const out = base.map((sc) => {
+      const live = sc.name === "GCS" ? s.vitals.gcs : sc.name === "Pain score" ? s.vitals.painScore : undefined;
+      if (live === undefined || live === null) return { ...sc };
+      const v = String(Math.round(live));
+      // Keep the E/V/M breakdown only while the total is unchanged.
+      return v === sc.value ? { ...sc } : { ...sc, value: v, detail: undefined };
+    });
+    return out;
   }
 
   /** How much the patient trusts the doctor right now, 0–100. This is about how the

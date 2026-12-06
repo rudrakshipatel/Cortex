@@ -122,6 +122,10 @@ struct SimulatorView: View {
     private func checkResume() {
         guard !resumeChecked, store.activeCase == nil, let p = app.inProgressSim,
               !store.cases.isEmpty else { return }
+        #if DEBUG
+        // Screenshot runs: skip the prompt without touching the saved case.
+        if ProcessInfo.processInfo.environment["CX_NO_RESUME"] != nil { return }
+        #endif
         resumeChecked = true
         // The user already dismissed this exact encounter — never ask again.
         if UserDefaults.standard.string(forKey: Self.resumeDismissedKey) == p.encounterId {
@@ -212,7 +216,7 @@ private struct SimDepartmentCard: View {
                     }
                     if locked {
                         Label("PRO", systemImage: "lock.fill").font(CX.label(10))
-                            .foregroundStyle(CX.ink)
+                            .foregroundStyle(CX.inkFixed)
                             .padding(.horizontal, 7).padding(.vertical, 3)
                             .background(CX.cream, in: Capsule())
                     }
@@ -226,14 +230,14 @@ private struct SimDepartmentCard: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             Spacer(minLength: 4)
-            CXBadge(actionIcon: locked ? "lock.fill" : "play.fill", tone: t) {
-                Text(emoji).font(.system(size: 30))
+            CXBadge(actionIcon: locked ? "lock.fill" : "play.fill", tone: t, disc: false) {
+                SpecialtySticker(specialty: name)
             }
         }
         .padding(.horizontal, 20).padding(.vertical, 18)
         .frame(maxWidth: .infinity, alignment: .leading)
         .cxTile(t.fill, pattern: t.pattern, corner: 26)
-        .shadow(color: CX.ink.opacity(0.12), radius: 10, y: 6)
+        .shadow(color: CX.inkFixed.opacity(0.12), radius: 10, y: 6)
         .rotationEffect(.degrees(CXTone.tilt(i)))
         .opacity(locked ? 0.93 : 1)
         .padding(.vertical, 2)
@@ -307,11 +311,7 @@ private struct SimSpecialtyCaseRow: View {
     var body: some View {
         let t = CXTone.at(tone)
         HStack(spacing: 14) {
-            Image(systemName: caseItem.specialtyIcon)
-                .font(.system(size: 22, weight: .semibold))
-                .foregroundStyle(t.fill == CX.mustard ? CX.ink : t.fill)
-                .frame(width: 54, height: 54)
-                .background(Circle().fill(Color.white))
+            SpecialtySticker(specialty: caseItem.specialty, size: 54)
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 6) {
                     Text("SIMULATOR · \(caseItem.difficulty.uppercased()) · ~\(caseItem.countdownMinutes) MIN")
@@ -320,7 +320,7 @@ private struct SimSpecialtyCaseRow: View {
                         Image(systemName: "checkmark.seal.fill").font(.system(size: 13)).foregroundStyle(t.text)
                     }
                     if locked {
-                        Label("PRO", systemImage: "lock.fill").font(CX.label(9)).foregroundStyle(CX.ink)
+                        Label("PRO", systemImage: "lock.fill").font(CX.label(9)).foregroundStyle(CX.inkFixed)
                             .padding(.horizontal, 6).padding(.vertical, 2)
                             .background(CX.cream, in: Capsule())
                     }
@@ -338,7 +338,7 @@ private struct SimSpecialtyCaseRow: View {
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .cxTile(t.fill, pattern: t.pattern, corner: 22)
-        .shadow(color: CX.ink.opacity(0.12), radius: 10, y: 5)
+        .shadow(color: CX.inkFixed.opacity(0.12), radius: 10, y: 5)
         .rotationEffect(.degrees(CXTone.tilt(tone) * 0.6))
         .opacity(locked ? 0.93 : 1)
     }
@@ -378,7 +378,7 @@ private struct SimRandomCaseCard: View {
                         .overlay(alignment: .topLeading) {
                             Text("RANDOM CASE").cxKicker(CX.cream, size: 10)
                                 .padding(.horizontal, 11).padding(.vertical, 6)
-                                .background(CX.ink, in: Capsule())
+                                .background(CX.inkFill, in: Capsule())
                                 .padding(12)
                         }
                         VStack(spacing: 14) {
@@ -414,14 +414,14 @@ private struct SimRandomCaseCard: View {
                                         Text("Unlock with Pro")
                                     }.font(CX.heading(18)).foregroundStyle(.white)
                                 }
-                                .buttonStyle(PushButtonStyle(face: CX.navySoft, lip: CX.navy))
+                                .buttonStyle(PushButtonStyle(face: CX.inkSoft, lip: CX.inkFill))
                                 .coachTarget(.simFeatured)
                             } else {
                                 NavigationLink { SimCaseDetail(caseItem: c, store: store) } label: {
                                     HStack(spacing: 10) {
                                         Image(systemName: "play.fill")
                                         Text("See My Patient")
-                                    }.font(CX.heading(18)).foregroundStyle(.white)
+                                    }.font(CX.heading(18)).foregroundStyle(CX.onCta)
                                 }
                                 .buttonStyle(PushButtonStyle(face: CX.orange, lip: CX.orangeDark))
                                 .coachTarget(.simFeatured)
@@ -489,7 +489,8 @@ private struct SimCaseDetail: View {
             return
         }
         if sb.creditsActive {
-            guard sb.hasCredits else { sb.outOfCredits = true; return }
+            // A case can only be STARTED with more than 10 credits.
+            guard sb.canStartSimCase else { sb.outOfCredits = true; return }
         } else {
             guard app.canStartSimulatorThisWeek else { showWeekLimit = true; return }
             app.recordSimulatorStart()
@@ -558,9 +559,9 @@ private struct SimCaseDetail: View {
                         startCase()
                     } label: {
                         HStack(spacing: 8) {
-                            if store.busy { ProgressView().tint(.white) }
-                            Text(store.busy ? "Preparing…" : "Start Simulation").font(CX.heading(18)).foregroundStyle(.white)
-                            if !store.busy { Image(systemName: "arrow.right").foregroundStyle(.white) }
+                            if store.busy { ProgressView().tint(CX.onCta) }
+                            Text(store.busy ? "Preparing…" : "Start Simulation").font(CX.heading(18)).foregroundStyle(CX.onCta)
+                            if !store.busy { Image(systemName: "arrow.right").foregroundStyle(CX.onCta) }
                         }.frame(maxWidth: .infinity).padding(.vertical, 4)
                     }.buttonStyle(PushButtonStyle(face: CX.orange, lip: CX.orangeDark)).disabled(store.busy)
                 }
@@ -622,7 +623,7 @@ private struct SimProGate: View {
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 }
                 Button { onUnlock() } label: {
-                    Text("Unlock with Curion Pro").font(CX.heading(18)).foregroundStyle(.white)
+                    Text("Unlock with Curion Pro").font(CX.heading(18)).foregroundStyle(CX.onCta)
                         .frame(maxWidth: .infinity).padding(.vertical, 4)
                 }.buttonStyle(PushButtonStyle(face: CX.orange, lip: CX.orangeDark))
             }

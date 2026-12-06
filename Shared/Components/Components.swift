@@ -19,7 +19,7 @@ struct CXButton: View {
                 if let icon { Image(systemName: icon) }
             }
             .font(CX.heading(17))
-            .foregroundStyle(style == .outline ? CX.ink : .white)
+            .foregroundStyle(style == .outline ? CX.ink : CX.onCta)
         }
         .buttonStyle(PushButtonStyle(face: face, lip: lip, outlined: style == .outline))
         .disabled(!enabled)
@@ -28,7 +28,7 @@ struct CXButton: View {
     }
 
     private var face: Color {
-        switch style { case .orange: return CX.ink; case .teal: return CX.teal; case .outline: return CX.paper }
+        switch style { case .orange: return CX.inkFill; case .teal: return CX.teal; case .outline: return CX.paper }
     }
     private var lip: Color {
         switch style { case .orange: return CX.orangeDark; case .teal: return CX.tealDark; case .outline: return CX.hairline }
@@ -53,7 +53,7 @@ struct PushButtonStyle: ButtonStyle {
             .padding(.vertical, 17)
             .background(Capsule(style: .continuous).fill(fill))
             .overlay(Capsule(style: .continuous).strokeBorder(outlined ? CX.ink : .clear, lineWidth: 1.5))
-            .shadow(color: outlined ? .clear : CX.ink.opacity(pressed ? 0.08 : 0.18),
+            .shadow(color: outlined ? .clear : CX.inkFixed.opacity(pressed ? 0.08 : 0.18),
                     radius: pressed ? 3 : 10, y: pressed ? 1 : 6)
             .scaleEffect(pressed ? 0.97 : 1)
             .animation(.spring(response: 0.22, dampingFraction: 0.62), value: pressed)
@@ -82,7 +82,7 @@ struct ConfettiBurst: View {
 
     init(count: Int = 44) {
         let colors: [Color] = [CX.tomato, CX.olive, CX.mustard,
-                               CX.blue, CX.ink, Color(hex: 0xE9B8A6)]
+                               CX.blue, CX.inkFill, Color(hex: 0xE9B8A6)]
         pieces = (0..<count).map { i in
             Piece(angle: .random(in: 0..<360), dist: .random(in: 70...240),
                   color: colors[i % colors.count], rot: .random(in: 0..<360),
@@ -138,7 +138,7 @@ struct CXCard<Content: View>: View {
                 RoundedRectangle(cornerRadius: 22, style: .continuous)
                     .stroke(borderColor, lineWidth: 1.5)
             )
-            .shadow(color: CX.ink.opacity(0.04), radius: 8, y: 3)
+            .shadow(color: CX.inkFixed.opacity(0.04), radius: 8, y: 3)
     }
 }
 
@@ -203,7 +203,7 @@ struct MentorCard: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .cxTile(Color(hex: 0xF7E6C4), pattern: .hatch, corner: 18, patternColor: CX.mustard)
+        .cxTile(CX.sand, pattern: .hatch, corner: 18, patternColor: CX.mustard)
         .overlay(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .stroke(CX.mustard.opacity(0.55), lineWidth: 1.5)
@@ -274,7 +274,7 @@ private struct MentorTeaserCard: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .cxTile(Color(hex: 0xFAEFD9), pattern: .dashes, corner: 18, patternColor: CX.mustard)
+        .cxTile(CX.sandLight, pattern: .dashes, corner: 18, patternColor: CX.mustard)
         .overlay(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .stroke(CX.mustard.opacity(0.5), lineWidth: 1.5)
@@ -351,7 +351,7 @@ struct CaseHeroCard: View {
                         if let kicker {
                             Text(kicker).cxKicker(CX.cream, size: 10)
                                 .padding(.horizontal, 11).padding(.vertical, 6)
-                                .background(CX.ink, in: Capsule())
+                                .background(CX.inkFill, in: Capsule())
                                 .padding(12)
                         }
                     }
@@ -384,7 +384,7 @@ struct CaseHeroCard: View {
                         HStack(spacing: 10) {
                             Image(systemName: solved ? "checkmark.seal.fill" : "play.fill")
                             Text(solved ? "Solved" : solveTitle)
-                        }.font(CX.heading(18)).foregroundStyle(.white)
+                        }.font(CX.heading(18)).foregroundStyle(solved ? Color.white : CX.onCta)
                     }
                     .buttonStyle(PushButtonStyle(face: solved ? CX.navySoft.opacity(0.4) : CX.orange,
                                                  lip: solved ? CX.navySoft.opacity(0.3) : CX.orangeDark))

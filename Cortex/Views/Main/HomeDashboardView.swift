@@ -11,6 +11,8 @@ struct HomeDashboardView: View {
     @ObservedObject var store: SimulatorStore
     /// Opens the case on the Simulator tab (MainTabView switches tab + pushes it).
     var onSeePatient: (SimCase) -> Void
+    /// The guided tour — scrolls its Home targets into view. Optional for previews.
+    var coach: CoachTour? = nil
 
     @State private var patient: SimCase?
     @State private var showPro = false
@@ -20,6 +22,7 @@ struct HomeDashboardView: View {
         AppBackground {
             VStack(spacing: 0) {
                 TopBar()
+                ScrollViewReader { proxy in
                 ScrollView(showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 20) {
                         greetingRow
@@ -27,10 +30,16 @@ struct HomeDashboardView: View {
                             .cxEntrance(delay: 0.08)
                         makeCasesCard
                             .cxEntrance(delay: 0.18)
+                            .coachTarget(.homeMakeCases)
+                            .coachScrollID(.homeMakeCases)
                     }
                     .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 28)
                     .frame(maxWidth: 720)
                     .frame(maxWidth: .infinity)
+                }
+                .background {
+                    if let coach { CoachScrollProxy(tour: coach, proxy: proxy, owns: [.homePatient, .homeMakeCases]) }
+                }
                 }
             }
             .background(alignment: .topTrailing) { cornerDot }
@@ -108,7 +117,7 @@ struct HomeDashboardView: View {
                     // A fixed-size backdrop with the same animated disc as the
                     // case page behind the patient. Both sit in overlays, so the
                     // disc's motion never moves or rescales the patient.
-                    CX.cream
+                    CX.bgTop
                         .frame(height: 236).frame(maxWidth: .infinity)
                         .overlay { SimBubble(size: 200) }
                         .overlay {
@@ -148,11 +157,13 @@ struct HomeDashboardView: View {
                                 Image(systemName: locked ? "lock.fill" : "stethoscope")
                                 Text("See My Patient")
                                 Image(systemName: "arrow.right")
-                            }.font(CX.heading(18)).foregroundStyle(.white)
+                            }.font(CX.heading(18)).foregroundStyle(CX.onCta)
                         }
-                        .buttonStyle(PushButtonStyle(face: CX.ink, lip: CX.ink))
+                        .buttonStyle(PushButtonStyle(face: CX.inkFill, lip: CX.inkFill))
                     }
                     .padding(18)
+                    .coachTarget(.homePatient)
+                    .coachScrollID(.homePatient)
                 }
             }
         } else if store.loading || (store.cases.isEmpty && store.loadError == nil) {
@@ -180,34 +191,31 @@ struct HomeDashboardView: View {
                         .font(CX.body(14)).foregroundStyle(.white.opacity(0.86))
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                Spacer(minLength: 4)
-                ZStack(alignment: .bottomTrailing) {
-                    VixClip(anim: .writing, size: 84, fallback: .idea)
-                        .frame(width: 96, height: 96)
-                        .background(Circle().fill(Color.white))
-                        .clipShape(Circle())
-                        .shadow(color: .black.opacity(0.12), radius: 6, y: 3)
-                    Image(systemName: "arrow.right").font(.system(size: 13, weight: .bold))
-                        .foregroundStyle(.white)
-                        .frame(width: 34, height: 34)
-                        .background(Circle().fill(CX.ink))
-                        .overlay(Circle().stroke(Color.white, lineWidth: 2))
-                        .offset(x: 4, y: 4)
-                }
+                Spacer(minLength: 0)
             }
+            .padding(.trailing, 150)   // keep the copy clear of Dr. Vix
             .padding(.horizontal, 20).padding(.vertical, 22)
             .frame(maxWidth: .infinity, alignment: .leading)
             .cxTile(CX.blue, pattern: .rings, corner: 26)
-            .shadow(color: CX.ink.opacity(0.14), radius: 12, y: 6)
+            .shadow(color: CX.inkFixed.opacity(0.14), radius: 12, y: 6)
+            // Dr. Vix typing on the right — oversized so he rises above the
+            // card's top edge (same as the Insights bar).
+            .overlay(alignment: .bottomTrailing) {
+                DoctorTyping(height: 228).offset(x: 8, y: 2)
+            }
             .rotationEffect(.degrees(-0.8))
         }
         .buttonStyle(PressStyle())
+        .padding(.top, 16)   // room for Dr. Vix above the card
     }
 
     // MARK: Greeting helpers
     /// Good morning (5–11:59) · afternoon (12–16:59) · evening (17–20:59) · night (21–4:59).
     static func greeting(for date: Date) -> String {
-        let h = Calendar.current.component(.hour, from: date)
+        var h = Calendar.current.component(.hour, from: date)
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["CX_DEMO"] != nil { h = 8 }   // marketing captures
+        #endif
         switch h {
         case 5..<12:  return "Good morning"
         case 12..<17: return "Good afternoon"
@@ -220,6 +228,9 @@ struct HomeDashboardView: View {
     /// Assigned guest names (or none) fall back to "Doctor".
     static func greetingName(_ raw: String) -> String {
         let n = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["CX_DEMO"] != nil { return "Doctor" }   // marketing captures
+        #endif
         if n.isEmpty || AppState.isAssignedName(n) { return "Doctor" }
         let parts = n.split(separator: " ").map(String.init)
         guard let first = parts.first else { return "Doctor" }

@@ -206,10 +206,10 @@ struct SimDischargeView: View {
                 }
             } label: {
                 HStack {
-                    if store.busy && step == .followUp { ProgressView().tint(.white) }
+                    if store.busy && step == .followUp { ProgressView().tint(CX.onCta) }
                     Text(step == .followUp ? "Discharge & get debrief" : "Next")
                     if step != .followUp { Image(systemName: "chevron.right") }
-                }.font(Sim.title(16, .bold)).foregroundStyle(.white)
+                }.font(Sim.title(16, .bold)).foregroundStyle(CX.onCta)
                 .frame(maxWidth: .infinity).padding(.vertical, 15)
                 .background(Sim.primary, in: Capsule())
             }.buttonStyle(.plain)

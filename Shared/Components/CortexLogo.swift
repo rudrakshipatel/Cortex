@@ -43,7 +43,7 @@ struct CurionMark: View {
     var size: CGFloat = 40
     var body: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: size * 0.30, style: .continuous).fill(CX.ink)
+            RoundedRectangle(cornerRadius: size * 0.30, style: .continuous).fill(CX.inkFill)
             Text("C")
                 .font(.system(size: size * 0.68, weight: .semibold, design: .serif))
                 .foregroundStyle(CX.cream)
@@ -53,7 +53,7 @@ struct CurionMark: View {
                 .offset(x: size * 0.2, y: -size * 0.02)
         }
         .frame(width: size, height: size)
-        .shadow(color: CX.ink.opacity(0.18), radius: size * 0.12, y: size * 0.06)
+        .shadow(color: CX.inkFixed.opacity(0.18), radius: size * 0.12, y: size * 0.06)
     }
 }
 
@@ -70,7 +70,7 @@ struct CurionWordmark: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 0) {
-            Text("Cur")
+            Text("cur")
             Text("\u{0131}")   // dotless ı — the dot is drawn by us
                 .overlay(alignment: .top) {
                     Circle().fill(dotColor)
@@ -81,7 +81,7 @@ struct CurionWordmark: View {
                 }
             Text("on")
         }
-        .font(.system(size: size, weight: .semibold, design: .serif))
+        .font(CX.serif(size, .bold))
         .kerning(-size * 0.02)
         .foregroundStyle(color)
     }

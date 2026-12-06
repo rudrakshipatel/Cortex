@@ -2,7 +2,7 @@ import SwiftUI
 
 enum Seed {
 
-    // MARK: Daily / Neurology case — echoes DocRiddles "What's the Diagnosis?" (RLS)
+    // MARK: Daily / Neurology case (RLS)
     static let rlsCase = ClinicalCase(
         specialty: "Neurology",
         patientName: "Priya",

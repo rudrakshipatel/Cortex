@@ -11,6 +11,13 @@
 --       com.docriddles.cortex.credits1000 → 1,000 credits  ($20)
 --       com.docriddles.cortex.credits2000 → 2,000 credits  ($35)
 --   • Free credits are always spent first, then paid credits.
+--   • Free trials (decided 2026-12-06): monthly plan's 3-day trial = 50 credits,
+--     yearly plan's 7-day trial = 100 credits. Converting to paid (or any paid
+--     purchase / renewal) starts a fresh period with 1,000.
+--   • A simulator case can only be STARTED with MORE than 10 credits. A running
+--     case is never stopped for credits: it may run the balance down to 0.
+--   • At each new period, unused free credits expire — unless 10 or fewer are
+--     left, in which case they carry over (e.g. 2 left → next month 1,002).
 --   • Everything that calls an AI model costs credits (simulator voice/turns,
 --     investigation results, debrief, Ask Dr. Vix, images) — EXCEPT a non-Pro
 --     user's one free simulator case, which stays free.
@@ -64,12 +71,12 @@ insert into public.ai_price_list(key, usd, unit, note) values
   ('gpt-4o-mini:out',       0.0000006,  'token', 'OpenAI list price $0.60 / 1M output tokens'),
   ('default:in',            0.0000003,  'token', 'Fallback for any unlisted text model'),
   ('default:out',           0.0000025,  'token', 'Fallback for any unlisted text model'),
-  -- Speech. PLACEHOLDERS — set these from YOUR ElevenLabs / Deepgram plan.
-  ('tts:elevenlabs',        0.00011,    'char',   'PLACEHOLDER: Flash v2.5 per character on your ElevenLabs plan'),
-  ('stt:elevenlabs',        0.0001,     'second', 'PLACEHOLDER: Scribe (realtime + batch) per audio second on your plan'),
+  -- Speech: ElevenLabs official API prices (Deepgram row is an unused fallback).
+  ('tts:elevenlabs',        0.0000476,  'char',   'ElevenLabs Flash v2.5: 0.2382 credits/char x $0.0002 (owner rule: $1 = 5,000 ElevenLabs credits)'),
+  ('stt:elevenlabs',        0.0000728,  'second', 'ElevenLabs Scribe v2 Realtime: 1,310 credits/hour x $0.0002 = $0.262/hour (owner rule)'),
   ('stt:deepgram',          0.0000717,  'second', 'PLACEHOLDER: Deepgram Nova-3 pre-recorded ≈ $0.0043/min'),
-  ('tts:default',           0.00011,    'char',   'Fallback for any unlisted TTS provider'),
-  ('stt:default',           0.0001,     'second', 'Fallback for any unlisted STT provider'),
+  ('tts:default',           0.0000476,  'char',   'Fallback for any unlisted TTS provider'),
+  ('stt:default',           0.0000728,  'second', 'Fallback for any unlisted STT provider'),
   -- Images: price per generated image.
   ('image:gpt-image-1',     0.011,      'image',  'OpenAI gpt-image-1, 1024x1024, quality low'),
   ('image:default',         0.011,      'image',  'Fallback for any unlisted image model')
@@ -85,6 +92,9 @@ create table if not exists public.credit_accounts (
   paid_credits    numeric(12,4) not null default 0,   -- purchased, never expire
   updated_at      timestamptz not null default now()
 );
+alter table public.credit_accounts add column if not exists plan_phase text;      -- 'trial' | 'paid' | null
+alter table public.credit_accounts add column if not exists carry_free numeric(12,4) not null default 0;  -- ≤10 left when Pro lapsed
+alter table public.credit_accounts add column if not exists free_allowance numeric(12,4) not null default 1000; -- size of the current grant
 alter table public.credit_accounts enable row level security;
 drop policy if exists "own credits read" on public.credit_accounts;
 create policy "own credits read" on public.credit_accounts
@@ -102,6 +112,9 @@ create table if not exists public.credit_ledger (
   meta        jsonb,
   created_at  timestamptz not null default now()
 );
+-- A RevenueCat event can only start one period (webhook retries are safe).
+create unique index if not exists credit_ledger_grant_once
+  on public.credit_ledger(ref) where kind = 'monthly_grant' and ref is not null;
 create index if not exists credit_ledger_user_idx on public.credit_ledger(user_id, created_at desc);
 -- A store transaction can only ever be credited once (webhook retries are safe).
 create unique index if not exists credit_ledger_topup_once
@@ -113,10 +126,43 @@ create policy "own ledger read" on public.credit_ledger
 
 -- ---------------------------------------------------------------------------
 -- 3. Monthly allowance (lazy): call before every read/charge.
---    Pro → the allowance is refilled to 1,000 whenever its period has ended; the
---    period is anchored to the first grant and advances one month at a time, so
---    yearly subscribers get 1,000 every month too. Not Pro → allowance is 0.
+--    Paid Pro → refilled to 1,000 whenever its period has ended; the period is
+--    anchored to the first grant and advances one month at a time, so yearly
+--    subscribers get 1,000 every month too. 10 or fewer unused free credits carry
+--    over; more than 10 expire. During a TRIAL nothing refills here (the webhook
+--    owns trial grants and the trial → paid switch). Not Pro → allowance is 0
+--    (10 or fewer are remembered in carry_free for when they come back).
 -- ---------------------------------------------------------------------------
+create or replace function public._credits_carry(a public.credit_accounts)
+returns numeric language sql immutable as $$
+  select case when c <= 10 then c else 0 end
+    from (select case when a.free_credits > 0 then a.free_credits else a.carry_free end as c) x;
+$$;
+
+create or replace function public._credits_new_period(
+  a public.credit_accounts, p_grant numeric, p_end timestamptz, p_phase text,
+  p_ref text default null, p_meta jsonb default '{}'::jsonb, p_carry boolean default true)
+returns public.credit_accounts
+language plpgsql security definer set search_path = public as $$
+declare v_carry numeric := case when p_carry then public._credits_carry(a) else 0 end;
+begin
+  if a.free_credits <> 0 then
+    insert into public.credit_ledger(user_id, kind, free_delta)
+      values (a.user_id, 'monthly_expire', -a.free_credits);
+  end if;
+  insert into public.credit_ledger(user_id, kind, free_delta, ref, meta)
+    values (a.user_id, 'monthly_grant', p_grant + v_carry, p_ref,
+            coalesce(p_meta, '{}'::jsonb) || jsonb_build_object('period_end', p_end, 'phase', p_phase,
+                                                                'carry', v_carry));
+  update public.credit_accounts
+     set free_credits = p_grant + v_carry, free_allowance = p_grant, free_period_end = p_end,
+         plan_phase = p_phase, carry_free = 0, updated_at = now()
+   where user_id = a.user_id returning * into a;
+  return a;
+end $$;
+revoke all on function public._credits_new_period(public.credit_accounts, numeric, timestamptz, text, text, jsonb, boolean)
+  from public, anon, authenticated;
+
 create or replace function public._credits_refresh(p_uid uuid)
 returns public.credit_accounts
 language plpgsql security definer set search_path = public as $$
@@ -126,27 +172,22 @@ begin
   select * into a from public.credit_accounts where user_id = p_uid for update;
 
   if v_pro then
+    if a.plan_phase = 'trial' then return a; end if;     -- trial: webhook-managed
     if a.free_period_end is null or a.free_period_end <= now() then
       v_end := coalesce(a.free_period_end, now());
       while v_end <= now() loop v_end := v_end + interval '1 month'; end loop;
-      if a.free_credits <> 0 then
-        insert into public.credit_ledger(user_id, kind, free_delta)
-          values (p_uid, 'monthly_expire', -a.free_credits);
-      end if;
-      insert into public.credit_ledger(user_id, kind, free_delta, meta)
-        values (p_uid, 'monthly_grant', 1000, jsonb_build_object('period_end', v_end));
-      update public.credit_accounts
-         set free_credits = 1000, free_period_end = v_end, updated_at = now()
-       where user_id = p_uid returning * into a;
+      a := public._credits_new_period(a, 1000, v_end, 'paid');
     end if;
   elsif a.free_credits <> 0 or a.free_period_end is not null then
-    -- Subscription ended: the unused monthly allowance lapses (paid credits stay).
+    -- Subscription / trial ended: the unused allowance lapses (paid credits stay).
+    -- 10 or fewer are remembered so they carry over if Pro starts again.
     if a.free_credits <> 0 then
       insert into public.credit_ledger(user_id, kind, free_delta)
         values (p_uid, 'monthly_expire', -a.free_credits);
     end if;
     update public.credit_accounts
-       set free_credits = 0, free_period_end = null, updated_at = now()
+       set carry_free = case when a.free_credits > 0 and a.free_credits <= 10 then a.free_credits else carry_free end,
+           free_credits = 0, free_period_end = null, updated_at = now()
      where user_id = p_uid returning * into a;
   end if;
   return a;
@@ -161,6 +202,9 @@ returns jsonb language sql immutable as $$
     'total',           round(a.free_credits + a.paid_credits, 2),
     'free_period_end', a.free_period_end,
     'monthly_free',    1000,
+    'allowance',       a.free_allowance,
+    'trial',           p_pro and coalesce(a.plan_phase, '') = 'trial',
+    'min_to_start',    10,
     'is_pro',          p_pro,
     'usd_per_credit',  0.01);
 $$;
@@ -206,6 +250,15 @@ begin
   if coalesce(v_free_case, false) and not v_pro then
     return jsonb_build_object('allowed', true, 'charge', false, 'is_pro', v_pro,
                               'balance', round(a.free_credits + a.paid_credits, 2));
+  end if;
+  -- Inside a simulator case (an encounter for this case began in the last 24 h,
+  -- including its debrief): NEVER stopped for credits — it may run down to 0.
+  if p_case is not null and exists (
+    select 1 from public.simulator_encounters e
+     where e.user_id = p_user and e.case_id = p_case and e.started_at > now() - interval '24 hours'
+  ) then
+    return jsonb_build_object('allowed', true, 'charge', true, 'is_pro', v_pro,
+                              'balance', round(a.free_credits + a.paid_credits, 2), 'in_case', true);
   end if;
   return jsonb_build_object('allowed', (a.free_credits + a.paid_credits) > 0, 'charge', true,
                             'is_pro', v_pro, 'balance', round(a.free_credits + a.paid_credits, 2));
@@ -264,6 +317,41 @@ end $$;
 revoke all on function public.credits_add_topup(uuid, numeric, text, text) from public, anon, authenticated;
 grant execute on function public.credits_add_topup(uuid, numeric, text, text) to service_role;
 
+-- RevenueCat purchase / renewal (webhook). Idempotent per event id.
+--   • trial start → the trial allowance (50 monthly / 100 yearly) until the trial ends
+--   • paid purchase, renewal, or trial → paid conversion → fresh 1,000 period
+--     (≤10 leftover carries over). A renewal right after the lazy monthly refill
+--     (period started < 1 day ago) is skipped so it can't double-refill.
+create or replace function public.credits_on_subscription(
+  p_user uuid, p_event_id text, p_trial boolean, p_trial_credits numeric, p_trial_end timestamptz)
+returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare a public.credit_accounts;
+begin
+  a := public._credits_refresh(p_user);
+  if p_event_id is not null and p_event_id <> '' and exists (
+    select 1 from public.credit_ledger where kind = 'monthly_grant' and ref = p_event_id
+  ) then
+    return public._credits_json(a, public.is_pro(p_user)) || jsonb_build_object('duplicate', true);
+  end if;
+  if p_trial then
+    if a.plan_phase = 'trial' and a.free_period_end > now() then
+      update public.credit_accounts set free_period_end = coalesce(p_trial_end, free_period_end), updated_at = now()
+       where user_id = p_user returning * into a;
+    else
+      a := public._credits_new_period(a, p_trial_credits, p_trial_end, 'trial', p_event_id,
+                                      jsonb_build_object('trial', true), false);
+    end if;
+  elsif a.plan_phase = 'paid' and a.free_period_end > now() + interval '1 month' - interval '1 day' then
+    null;   -- the lazy refill already started this period
+  else
+    a := public._credits_new_period(a, 1000, now() + interval '1 month', 'paid', p_event_id);
+  end if;
+  return public._credits_json(a, public.is_pro(p_user));
+end $$;
+revoke all on function public.credits_on_subscription(uuid, text, boolean, numeric, timestamptz) from public, anon, authenticated;
+grant execute on function public.credits_on_subscription(uuid, text, boolean, numeric, timestamptz) to service_role;
+
 -- Start/refresh the monthly allowance right away (webhook, on subscribe/renew).
 create or replace function public.credits_refresh(p_user uuid)
 returns jsonb
@@ -277,13 +365,13 @@ revoke all on function public.credits_refresh(uuid) from public, anon, authentic
 grant execute on function public.credits_refresh(uuid) to service_role;
 
 -- ---------------------------------------------------------------------------
--- 6. Starting a simulator case now needs credits (replaces the old Pro
+-- 6. Starting a simulator case needs MORE than 10 credits (replaces the old Pro
 --    "30 cases a week" client limit). The one free case stays free for non-Pro.
 -- ---------------------------------------------------------------------------
 create or replace function public.sim_start_encounter(p_case uuid)
 returns jsonb
 language plpgsql security definer set search_path = public as $$
-declare v_id uuid; v_intro jsonb; v_vitals jsonb; v_is_free boolean; v_gate jsonb;
+declare v_id uuid; v_intro jsonb; v_vitals jsonb; v_is_free boolean; v_acct public.credit_accounts;
 begin
   select intro, coalesce(truth->'vital_signs','{}'::jsonb), coalesce(is_free, false)
     into v_intro, v_vitals, v_is_free
@@ -301,9 +389,12 @@ begin
     end if;
   end if;
 
-  -- Every other case needs a positive credit balance.
-  v_gate := public.credits_gate(auth.uid(), p_case);
-  if not (v_gate->>'allowed')::boolean then raise exception 'insufficient_credits'; end if;
+  -- Every other case needs MORE than 10 credits to start (a case usually costs
+  -- more). Once started it is never stopped for credits (see credits_gate).
+  if public.credits_enabled() and not (v_is_free and not public.is_pro(auth.uid())) then
+    v_acct := public._credits_refresh(auth.uid());
+    if v_acct.free_credits + v_acct.paid_credits <= 10 then raise exception 'insufficient_credits'; end if;
+  end if;
 
   insert into public.simulator_encounters(user_id, case_id, phase)
     values (auth.uid(), p_case, 'history')

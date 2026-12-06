@@ -104,9 +104,9 @@ struct CaseDoubtChat: View {
             if isUser { Spacer(minLength: 40) }
             Text(m.content)
                 .font(CX.body(15))
-                .foregroundStyle(isUser ? .white : CX.navy)
+                .foregroundStyle(isUser ? CX.onCta : CX.navy)
                 .padding(.horizontal, 14).padding(.vertical, 10)
-                .background(isUser ? AnyShapeStyle(CX.orangeButton) : AnyShapeStyle(Color.white),
+                .background(isUser ? AnyShapeStyle(CX.orangeButton) : AnyShapeStyle(CX.paper),
                             in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
                     .stroke(isUser ? .clear : CX.hairline, lineWidth: 1))

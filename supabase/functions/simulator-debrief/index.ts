@@ -47,7 +47,7 @@ Deno.serve(async (req) => {
   if (!gate.allowed) return insufficientCredits();
 
   const prompt = [
-    "You are the Cortex clinical mentor. A trainee just finished a simulated patient encounter.",
+    "You are the Curion clinical mentor. A trainee just finished a simulated patient encounter.",
     "Write a concise, encouraging but honest debrief. Use short sections and bullet points.",
     "Cover: (1) what they did well, (2) what they missed, (3) why the missed items mattered,",
     "(4) why the key investigation was important, (5) why the diagnosis fits, (6) why the treatment was appropriate.",

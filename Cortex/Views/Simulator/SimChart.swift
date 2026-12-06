@@ -37,6 +37,7 @@ struct SimChartSheet: View {
                         }
                     }.padding(.horizontal, 16)
                 }.padding(.vertical, 4)
+                .onAppear { if store.demoMode && tab == "Treatment" { tab = "Labs" } }
 
                 ScrollView { content.padding(16) }
             }

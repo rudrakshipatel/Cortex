@@ -173,7 +173,7 @@ struct NotebookPage: View {
                 )
                 .overlay(RoundedRectangle(cornerRadius: corner).stroke(CX.hairline, lineWidth: 1))
                 .overlay { spiral }
-                .shadow(color: CX.ink.opacity(0.10), radius: 10, y: 5)
+                .shadow(color: CX.inkFixed.opacity(0.10), radius: 10, y: 5)
         }
         .padding(.leading, 8)
     }

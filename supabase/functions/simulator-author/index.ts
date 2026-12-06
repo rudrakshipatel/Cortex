@@ -57,6 +57,7 @@ The JSON MUST have exactly these top-level keys:
     "family_history": string,
     "social_history": { "smoking":string,"alcohol":string,"occupation":string },
     "vital_signs": { "HR":string,"BP":string,"RR":string,"SpO2":string,"Temp":string },
+    "clinical_scores": { <ScoreName>: string, ... }, // OPTIONAL — only GENERALISED bedside scores that genuinely apply and are stated or clinically expected: "GCS" (e.g. "13 (E3 V4 M6)") for any altered consciousness / neuro / trauma / very unwell patient, "APGAR" (e.g. "6 at 1 min") for neonates at birth, "AVPU", "Pain score" (e.g. "7/10"), "NEWS2" (adults) or "PEWS" (children), "BMI", "Capillary refill" (e.g. "3 s"). NEVER disease-specific scores that hint at the diagnosis (Wells, CURB-65, Centor, CHA2DS2-VASc, Glasgow-Blatchford, Alvarado, etc.). Omit the key entirely if none apply.
     "physical_exam": { <System>: string, ... },   // keys MUST match intro.menus.exam
     "investigations": { <TestName>: string, ... },// keys MUST match intro.menus.investigations
     "diagnosis": string,        // the single correct diagnosis

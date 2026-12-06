@@ -23,7 +23,7 @@
       "localizations" : [
 
       ],
-      "name" : "Cortex Pro",
+      "name" : "Curion Pro",
       "subscriptions" : [
         {
           "adHocOffers" : [
@@ -44,13 +44,13 @@
           "localizations" : [
             {
               "description" : "Advanced cases, full mentor reasoning and unlimited practice — billed monthly.",
-              "displayName" : "Cortex Pro — Monthly",
+              "displayName" : "Curion Pro — Monthly",
               "locale" : "en_US"
             }
           ],
           "productID" : "com.docriddles.cortex.pro.monthly",
           "recurringSubscriptionPeriod" : "P1M",
-          "referenceName" : "Cortex Pro Monthly",
+          "referenceName" : "Curion Pro Monthly",
           "subscriptionGroupID" : "21500001",
           "type" : "RecurringSubscription"
         },
@@ -73,13 +73,13 @@
           "localizations" : [
             {
               "description" : "Advanced cases, full mentor reasoning and unlimited practice — best value, billed yearly.",
-              "displayName" : "Cortex Pro — Yearly",
+              "displayName" : "Curion Pro — Yearly",
               "locale" : "en_US"
             }
           ],
           "productID" : "com.docriddles.cortex.pro.yearly",
           "recurringSubscriptionPeriod" : "P1Y",
-          "referenceName" : "Cortex Pro Yearly",
+          "referenceName" : "Curion Pro Yearly",
           "subscriptionGroupID" : "21500001",
           "type" : "RecurringSubscription"
         }

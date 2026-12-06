@@ -424,16 +424,16 @@ private struct SimSpotlightOverlay: View {
                 }
                 Button { withAnimation(.easeInOut(duration: 0.26)) { tour.next() } } label: {
                     Text(isLast ? "Finish" : "Next")
-                        .font(CX.heading(16)).foregroundStyle(.white)
+                        .font(CX.heading(16)).foregroundStyle(CX.onCta)
                         .frame(maxWidth: .infinity).padding(.vertical, 13)
-                        .background(CX.ink, in: Capsule())
+                        .background(CX.cta, in: Capsule())
                 }
             }
         }
         .padding(18)
         .background(CX.card, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(CX.hairline, lineWidth: 1.5))
-        .shadow(color: CX.navy.opacity(0.18), radius: 18, y: 8)
+        .shadow(color: CX.inkFixed.opacity(0.18), radius: 18, y: 8)
     }
 }
 
@@ -461,14 +461,14 @@ private struct SimWalkthroughCompletionCard: View {
                 .font(CX.body(15)).foregroundStyle(CX.navySoft)
                 .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
             Button(action: onDone) {
-                Text("Start Consultation").font(CX.heading(18)).foregroundStyle(.white)
+                Text("Start Consultation").font(CX.heading(18)).foregroundStyle(CX.onCta)
                     .frame(maxWidth: .infinity).padding(.vertical, 14)
-                    .background(CX.ink, in: Capsule())
+                    .background(CX.cta, in: Capsule())
             }
             .padding(.top, 4)
         }
         .padding(22)
         .background(CX.card, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .shadow(color: CX.navy.opacity(0.2), radius: 24, y: 10)
+        .shadow(color: CX.inkFixed.opacity(0.2), radius: 24, y: 10)
     }
 }

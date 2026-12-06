@@ -288,10 +288,10 @@ struct SimOrderView: View {
                         Task { await store.orderMany(keys) }
                     } label: {
                         HStack {
-                            if store.busy { ProgressView().tint(.white) }
+                            if store.busy { ProgressView().tint(CX.onCta) }
                             Image(systemName: "checkmark")
                             Text("Send \(cart.count) to the lab").font(Sim.title(16, .bold))
-                        }.foregroundStyle(.white).frame(maxWidth: .infinity).padding(.vertical, 15)
+                        }.foregroundStyle(CX.onCta).frame(maxWidth: .infinity).padding(.vertical, 15)
                         .background(Sim.primary, in: RoundedRectangle(cornerRadius: 16))
                     }.buttonStyle(.plain).disabled(store.busy).padding(.horizontal, 16).padding(.bottom, 8)
                 }

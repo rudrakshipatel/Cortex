@@ -7,7 +7,7 @@ import SwiftUI
 // header + layout so they stay visually consistent with the rest of Cortex.
 
 /// Contact address used by the Support screen and legal pages.
-private let supportEmail = "rudrakshikpatel2007@gmail.com"
+private let supportEmail = "support@curion.health"
 
 /// A titled, dismissable, scrollable container used by every info page.
 private struct InfoPage<Content: View>: View {
@@ -118,7 +118,8 @@ struct TermsOfUseView: View {
 // MARK: - FAQs
 
 struct FAQsView: View {
-    private let faqs: [(String, String)] = [
+    private var faqs: [(String, String)] { allFaqs.filter { FeatureFlags.mcqEnabled || !$0.0.contains("MCQ") } }
+    private let allFaqs: [(String, String)] = [
         ("What is Curion?",
          "Curion is a game that trains clinical reasoning. You work up patient cases — take a history, examine, order tests, reach a diagnosis, choose treatment — and get a score for every case."),
         ("How is my score calculated?",
@@ -134,7 +135,7 @@ struct FAQsView: View {
         ("What are Credits?",
          "Credits pay for the AI in Curion: talking with simulator patients, test results and imaging, debriefs and Ask Dr. Vix. Each action uses credits based on what it actually costs to run. Your balance is shown at the top left of the screen."),
         ("How do I get credits?",
-         "Pro (monthly or yearly) includes 1,000 free credits every month. They refill to 1,000 each month and don't carry over. If you run out, you can buy a top-up of 500, 1,000 or 2,000 credits. Top-up credits never expire, and your monthly credits are always used first."),
+         "Pro (monthly or yearly) includes 1,000 free credits every month. A free trial includes 50 credits (monthly plan, 3 days) or 100 credits (yearly plan, 7 days), and you get the full 1,000 as soon as your paid plan starts. Monthly credits refill to 1,000 each month; unused ones don't carry over, except that if 10 or fewer are left they're added to next month. You need more than 10 credits to start a simulator case, but a case you've started is never stopped, even if it uses up the rest. If you run out, you can buy a top-up of 500, 1,000 or 2,000 credits. Top-up credits never expire, and your monthly credits are always used first."),
         ("Does the free simulator case use credits?",
          "No. Everyone's one free simulator case is free, no credits needed."),
         ("How do I report a problem?",
@@ -203,7 +204,7 @@ struct SupportView: View {
                     Button {
                         if let url = mailURL { openURL(url) }
                     } label: {
-                        Text("Email Support").font(CX.heading(17)).foregroundStyle(.white)
+                        Text("Email Support").font(CX.heading(17)).foregroundStyle(CX.onCta)
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(PushButtonStyle(face: CX.orange, lip: CX.orangeDark))

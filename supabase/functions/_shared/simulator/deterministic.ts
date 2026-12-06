@@ -9,6 +9,7 @@
 // guarantees the sim is reproducible and no model can invent or contradict a fact.
 // =============================================================================
 
+import type { ClinicalScore } from "./scores.ts";
 import type {
   PatientState, VitalSigns, ExamFinding, InvestigationResult, Medication, ExamTechnique,
 } from "./patient_state.ts";
@@ -34,6 +35,9 @@ export interface CaseTruth {
     targetDiseaseId?: string;                       // disease id curative drugs must match
   };
   correctDiagnosis: string;
+  /** Generalised bedside scores the case states (GCS, APGAR, …) — shown on the
+   *  live monitor. Observable data, never diagnosis-specific scores. */
+  clinicalScores?: ClinicalScore[];
 }
 
 /** @deprecated kept as an alias — physiology config now lives in physiology.ts. */

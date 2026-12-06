@@ -87,6 +87,8 @@ final class SimulatorStore: ObservableObject {
 
     @Published var mentorChat: [SimMentorLine] = []   // Q&A with Dr. Vix, the mentor
     @Published var mentorVoice: VoiceState = .idle    // push-to-talk state for Dr. Vix
+    /// DEBUG marketing demo (MarketingDemo.swift): no server calls at all.
+    var demoMode = false
 
     /// The latest line the patient said (drives the immersive caption).
     var latestPatientLine: String? {
@@ -500,7 +502,7 @@ final class SimulatorStore: ObservableObject {
 
     /// One Orchestrator turn. Returns the structured `response` object, or nil.
     private func turn(_ input: [String: Any]) async -> [String: Any]? {
-        guard let id = encounterId, let c = activeCase else { return nil }
+        guard !demoMode, let id = encounterId, let c = activeCase else { return nil }
         let r = await sb.simTurn(encounterId: id, caseId: c.id, input: input)
         if r.proRequired { needsPro = true; return nil }
         if r.error == "insufficient_credits" { return nil }   // top-up sheet shows

@@ -20,6 +20,7 @@ import type { SimStore, LoadedCase } from "./store.ts";
 import { createPatientState, type PatientState, type VitalSigns, type ExamFinding, type InvestigationResult, type Sex } from "./patient_state.ts";
 import type { SimEvent } from "./events.ts";
 import type { CaseTruth } from "./deterministic.ts";
+import { extractClinicalScores } from "./scores.ts";
 import { caseRubricFromStored, type CaseRubric } from "./scoring.ts";
 
 type Env = (k: string) => string | undefined;
@@ -362,6 +363,17 @@ export function caseTruthFromStored(raw: Record<string, unknown>): CaseTruth {
   }
 
   const baseline = parseVitals((raw.vital_signs as Record<string, unknown>) ?? {});
+  // Generalised bedside scores (GCS, APGAR, pain, BMI …) the case states. GCS /
+  // pain / BMI also seed the live vitals so the physiology engine can move them.
+  const clinicalScores = extractClinicalScores(raw);
+  const scoreNum = (name: string) => {
+    const s = clinicalScores.find((c) => c.name === name);
+    const n = s ? Number(s.value) : NaN;
+    return Number.isFinite(n) ? n : undefined;
+  };
+  baseline.gcs ??= scoreNum("GCS");
+  baseline.painScore ??= scoreNum("Pain score");
+  baseline.bmi ??= scoreNum("BMI");
 
   // Physiology targets: where vitals head when the patient WORSENS (untreated /
   // mismanaged) vs RECOVERS (treated correctly). A case may state them explicitly
@@ -383,6 +395,7 @@ export function caseTruthFromStored(raw: Record<string, unknown>): CaseTruth {
     physiology: { baseline, deteriorated, recovered, minutesToCritical },
     pharmacology: { rules: [] },
     correctDiagnosis: typeof raw.diagnosis === "string" ? raw.diagnosis : "",
+    clinicalScores,
   };
 }
 

@@ -1,6 +1,13 @@
 import SwiftUI
 import StoreKit
 
+/// Release switches for features that are built but not shipping yet.
+enum FeatureFlags {
+    /// MCQ tab — hidden for this release (code kept). Flip to `true` to bring
+    /// back the tab, its FAQ, the paywall row and the launch sync.
+    static let mcqEnabled = false
+}
+
 struct MainTabView: View {
     @EnvironmentObject var app: AppState
     @EnvironmentObject var store: ContentStore
@@ -48,10 +55,10 @@ struct MainTabView: View {
         // or advances — reads only inside modifier closures aren't tracked reliably.
         let _ = (coach.isActive, coach.index)
         return ZStack {
-            tabContent(0, HomeDashboardView(store: simStore, onSeePatient: openPatient).trackScreen("Home"))
+            tabContent(0, HomeDashboardView(store: simStore, onSeePatient: openPatient, coach: coach).trackScreen("Home"))
             tabContent(1, SimulatorView(store: simStore, coach: coach, deepLink: $simDeepLink).trackScreen("Simulator"))
             tabContent(2, PracticeView(coach: coach).trackScreen("Practice"))
-            tabContent(3, MCQView().trackScreen("MCQ"))
+            if FeatureFlags.mcqEnabled { tabContent(3, MCQView().trackScreen("MCQ")) }
             tabContent(4, MeView().trackScreen("Me"))
         }
         // Custom tab bar replaces the native TabView bar so each tab item is a
@@ -75,8 +82,8 @@ struct MainTabView: View {
         }
         .onChange(of: coach.isActive) { _, active in
             if active { withAnimation(.easeInOut(duration: 0.3)) { tab = coach.desiredTab; visited.insert(coach.desiredTab) } }
-            // Onboarding done → land on the Simulator (sim-case) main page.
-            else { withAnimation(.easeInOut(duration: 0.3)) { tab = 1; visited.insert(1) } }
+            // Onboarding finished OR skipped midway → always land on Home.
+            else { withAnimation(.easeInOut(duration: 0.3)) { tab = 0; visited.insert(0) } }
         }
         // Start the tour once per signed-in user, after first layout settles.
         .onAppear {
@@ -119,7 +126,7 @@ struct MainTabView: View {
         // (any practice or simulator case). The case cover has closed by now, so
         // this presents cleanly on the tabs.
         .fullScreenCover(isPresented: $app.showFirstCasePaywall) {
-            AppBackground { ProPaywallScreen(onDone: { app.showFirstCasePaywall = false }) }
+            CurionPaywall(onClose: { app.showFirstCasePaywall = false })
                 .trackScreen("First Case Paywall")
         }
     }
@@ -168,19 +175,25 @@ struct TopBar: View {
     @EnvironmentObject var app: AppState
     @State private var showPro = false
     var body: some View {
-        HStack(spacing: 10) {
-            // AI credit balance (top-left), styled exactly like the PRO tile.
-            CreditsTile()
-            Spacer(minLength: 8)
-            // Subscribers see an ink "PRO" badge with white text; everyone else the
-            // ink "GO PRO" upsell. Both open the sheet (subscribe / manage).
-            Button { showPro = true } label: {
-                Text(app.isPro ? "PRO" : "GO PRO").font(CX.label(14)).kerning(0.8)
-                    .foregroundStyle(app.isPro ? Color.white : CX.cream)
-                    .padding(.horizontal, 14).padding(.vertical, 9)
-                    .background(CX.ink, in: Capsule())
+        VStack(spacing: 12) {
+            HStack(spacing: 10) {
+                // Brand wordmark, top-left on every tab.
+                OnbWordmark(size: 26)
+                Spacer(minLength: 8)
+                // AI credit balance (hidden until credits are on): same capsule as PRO.
+                CreditsTile()
+                // Subscribers see an ink "PRO" badge with white text; everyone else the
+                // ink "GO PRO" upsell. Both open the sheet (subscribe / manage).
+                Button { showPro = true } label: {
+                    Text(app.isPro ? "PRO" : "GO PRO").font(CX.label(14)).kerning(0.8)
+                        .foregroundStyle(CX.onCta)
+                        .padding(.horizontal, 14).frame(height: topBarPillHeight)
+                        .background(CX.cta, in: Capsule())
+                }
+                .coachTarget(.goPro)
             }
-            .coachTarget(.goPro)
+            // Below 100 credits: red "Only N credits left · Top up" banner.
+            LowCreditsBanner()
         }
         .padding(.horizontal, 16).padding(.vertical, 10)
         .sheet(isPresented: $showPro) { GoProSheet() }
@@ -189,303 +202,22 @@ struct TopBar: View {
 
 }
 
-// MARK: - Go Pro upsell
+// MARK: - Go Pro sheet
+
+/// Opened from the PRO button and every locked feature. Free players get the
+/// Curion Pro paywall; Pro players get their subscription status + manage.
 struct GoProSheet: View {
     @Environment(\.dismiss) var dismiss
-    @Environment(\.openURL) private var openURL
     @EnvironmentObject var store: StoreManager
-    @State private var selectedID: String?
-    @State private var working = false
-    @State private var message: String?
 
     var body: some View {
-        AppBackground {
-            ScrollView(showsIndicators: false) {
-                VStack(spacing: 16) {
-                    VixClip(anim: .wave, size: 150, fallback: .hero).padding(.top, 16)
-                    Text("GO PRO").font(CX.title(34)).foregroundStyle(CX.navy)
-                    Text("Serious Training for Serious Clinicians.")
-                        .font(CX.heading(18)).foregroundStyle(CX.navy).multilineTextAlignment(.center)
-
-                    comparisonCard
-
-                    if store.isPro {
-                        proActiveCard
-                    } else {
-                        planPicker
-                        subscribeButton
-                        redeemCouponButton
-                        Button("Restore Purchases") { Task { await restore() } }
-                            .font(CX.label(14)).foregroundStyle(CX.teal).disabled(working)
-                        Text("Auto-renewable subscription. Payment is charged to your Apple ID at confirmation. It renews automatically unless cancelled at least 24 hours before the period ends; manage or cancel anytime in Settings.")
-                            .font(CX.label(11)).foregroundStyle(CX.navySoft).multilineTextAlignment(.center)
-                        HStack(spacing: 8) {
-                            Button("Terms of Use") { openURL(CX.termsURL) }
-                            Text("·").foregroundStyle(CX.navySoft)
-                            Button("Privacy Policy") { openURL(CX.privacyURL) }
-                        }
-                        .font(CX.label(12).weight(.semibold)).foregroundStyle(CX.teal)
-                    }
-
-                    if let message {
-                        Text(message).font(CX.label(13)).foregroundStyle(CX.orange).multilineTextAlignment(.center)
-                    }
-                    Button("No thanks") { dismiss() }
-                        .font(CX.label(15)).foregroundStyle(CX.navySoft).padding(.top, 2)
-                }
-                .padding(.horizontal, 22).padding(.bottom, 24)
+        Group {
+            if store.isPro {
+                ProMemberView(onClose: { dismiss() })
+            } else {
+                CurionPaywall(onClose: { dismiss() })
             }
         }
-        .onAppear { selectedID = selectedID ?? orderedPlans.first?.id }
         .trackScreen("GoPro Paywall")
-        .onChange(of: store.plans.count) { _, _ in
-            if selectedID == nil { selectedID = orderedPlans.first?.id }
-        }
-    }
-
-    // MARK: Pieces
-
-    @ViewBuilder private var planPicker: some View {
-        if store.plans.isEmpty {
-            CXCard {
-                VStack(spacing: 8) {
-                    if store.loadFailed {
-                        Text("Plans are unavailable right now.").font(CX.body(15)).foregroundStyle(CX.navy)
-                        Text("Check your connection and try again later.").font(CX.label(12)).foregroundStyle(CX.navySoft)
-                    } else {
-                        ProgressView().tint(CX.teal)
-                        Text("Loading plans…").font(CX.label(13)).foregroundStyle(CX.navySoft)
-                    }
-                }.frame(maxWidth: .infinity).padding(.vertical, 8)
-            }
-        } else {
-            VStack(spacing: 10) {
-                ForEach(orderedPlans) { plan in
-                    planRow(plan)
-                }
-            }
-        }
-    }
-
-    /// Plans with the yearly plan shown first (above monthly).
-    private var orderedPlans: [ProPlan] {
-        store.plans.sorted { ($0.isAnnual ? 0 : 1) < ($1.isAnnual ? 0 : 1) }
-    }
-
-    private func planRow(_ plan: ProPlan) -> some View {
-        let isSelected = selectedID == plan.id
-        return Button { selectedID = plan.id } label: {
-            HStack(spacing: 12) {
-                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                    .font(.system(size: 22)).foregroundStyle(isSelected ? CX.mustard : CX.hairline)
-                    .contentTransition(.symbolEffect(.replace))
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
-                        Text(plan.title).font(CX.heading(17)).foregroundStyle(isSelected ? CX.cream : CX.navy)
-                        if plan.isAnnual {
-                            Text("BEST VALUE").font(CX.label(10)).foregroundStyle(.white)
-                                .padding(.horizontal, 7).padding(.vertical, 3)
-                                .background(CX.tomato, in: Capsule())
-                        }
-                    }
-                    // Annual plan: lead with the per-month equivalent, and state the
-                    // real (yearly) billing underneath so it's clear and accurate.
-                    if plan.isAnnual, let perMonth = plan.monthlyEquivalentString {
-                        Text("\(perMonth) / month").font(CX.body(14)).foregroundStyle(isSelected ? CX.cream.opacity(0.75) : CX.navySoft)
-                        Text("billed yearly at \(plan.priceString)").font(CX.label(12)).foregroundStyle(isSelected ? CX.cream.opacity(0.75) : CX.navySoft)
-                    } else {
-                        Text(plan.periodLabel).font(CX.body(14)).foregroundStyle(isSelected ? CX.cream.opacity(0.75) : CX.navySoft)
-                    }
-                    if let trial = plan.trialLabel {
-                        Text("✨ \(trial), then renews").font(CX.label(12)).foregroundStyle(isSelected ? CX.mustard : CX.teal)
-                    }
-                }
-                Spacer()
-                // Annual: headline the per-month price; monthly: its own price.
-                if plan.isAnnual, let perMonth = plan.monthlyEquivalentString {
-                    VStack(alignment: .trailing, spacing: 0) {
-                        Text(perMonth).font(CX.serif(20)).foregroundStyle(isSelected ? CX.cream : CX.navy)
-                        Text("/mo").font(CX.label(11)).foregroundStyle(isSelected ? CX.cream.opacity(0.75) : CX.navySoft)
-                    }
-                } else {
-                    Text(plan.priceString).font(CX.serif(20)).foregroundStyle(isSelected ? CX.cream : CX.navy)
-                }
-            }
-            .padding(16)
-            .background(isSelected ? CX.ink : CX.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .stroke(isSelected ? .clear : CX.hairline, lineWidth: 1.5))
-            .animation(.spring(response: 0.3, dampingFraction: 0.75), value: isSelected)
-        }.buttonStyle(.plain)
-    }
-
-    private var selectedPlan: ProPlan? { store.plans.first { $0.id == selectedID } }
-
-    private var subscribeButton: some View {
-        let cta = selectedPlan?.trialLabel != nil ? "Start Free Trial" : "Subscribe"
-        return Button { Task { await subscribe() } } label: {
-            HStack(spacing: 8) {
-                if working { ProgressView().tint(.white) }
-                Text(working ? "Processing…" : cta)
-            }
-            .font(CX.heading(18)).foregroundStyle(.white)
-            .frame(maxWidth: .infinity).padding(.vertical, 16)
-            .background(CX.tealButton, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        }
-        .buttonStyle(PressStyle())
-        .disabled(working || store.plans.isEmpty)
-        .opacity(store.plans.isEmpty ? 0.5 : 1)
-    }
-
-    /// Opens Apple's offer-code redemption sheet (Option A). After the user
-    /// redeems, RevenueCat's customerInfo stream flips `isPro` and this sheet
-    /// switches to the "You're Pro" state automatically.
-    private var redeemCouponButton: some View {
-        VStack(spacing: 5) {
-            Button { store.redeemCode() } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "ticket.fill")
-                    Text("Redeem a coupon code")
-                }
-                .font(CX.heading(16)).foregroundStyle(CX.ink)
-                .frame(maxWidth: .infinity).padding(.vertical, 14)
-                .background(CX.card, in: Capsule())
-                .overlay(Capsule().stroke(CX.ink, lineWidth: 1.5))
-            }
-            .buttonStyle(PressStyle())
-            Text("Got a coupon? Redeem it for a free month of Pro.")
-                .font(CX.label(11)).foregroundStyle(CX.navySoft).multilineTextAlignment(.center)
-        }
-    }
-
-    private var cancelled: Bool { store.isPro && !store.proWillRenew }
-
-    private var proActiveCard: some View {
-        VStack(spacing: 14) {
-            CXCard(borderColor: cancelled ? CX.orange : CX.teal) {
-                VStack(spacing: 8) {
-                    Image(systemName: cancelled ? "clock.badge.xmark.fill" : "checkmark.seal.fill")
-                        .font(.system(size: 34)).foregroundStyle(cancelled ? CX.orange : CX.teal)
-                    Text(cancelled ? "Subscription cancelled" : "You're Pro! 🎉")
-                        .font(CX.heading(20)).foregroundStyle(CX.navy)
-                    if cancelled {
-                        Text("It won't renew. You keep Pro\(expiryClause).")
-                            .font(CX.body(14)).foregroundStyle(CX.navySoft).multilineTextAlignment(.center)
-                    } else {
-                        Text("All advanced cases and mentor reasoning are unlocked.")
-                            .font(CX.body(14)).foregroundStyle(CX.navySoft).multilineTextAlignment(.center)
-                    }
-                }.frame(maxWidth: .infinity).padding(.vertical, 6)
-            }
-            Button { manageSubscriptions() } label: {
-                Text(cancelled ? "Manage Subscription" : "Manage or Cancel Subscription")
-                    .font(CX.heading(16)).foregroundStyle(CX.navy)
-                    .frame(maxWidth: .infinity).padding(.vertical, 14)
-                    .background(CX.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(CX.hairline, lineWidth: 1.5))
-            }.buttonStyle(PressStyle())
-            if !cancelled {
-                Text("Cancelling stops the next renewal - you keep Pro until the current period ends.")
-                    .font(CX.label(11)).foregroundStyle(CX.navySoft).multilineTextAlignment(.center)
-            }
-        }
-    }
-
-    /// " until 27 Jun" when we know the expiry, else "" (Pro keeps until the period ends).
-    private var expiryClause: String {
-        guard let exp = store.proExpiration else { return " until the current period ends" }
-        return " until \(exp.formatted(date: .abbreviated, time: .omitted))"
-    }
-
-    /// Open Apple's native Manage Subscriptions sheet (the only sanctioned way to
-    /// cancel an auto-renewing subscription — it can't be cancelled in-app).
-    private func manageSubscriptions() {
-        guard let scene = UIApplication.shared.connectedScenes
-            .first(where: { $0.activationState == .foregroundActive }) as? UIWindowScene else {
-            // Fall back to the App Store subscriptions page.
-            if let url = URL(string: "https://apps.apple.com/account/subscriptions") {
-                UIApplication.shared.open(url)
-            }
-            return
-        }
-        Task {
-            try? await AppStore.showManageSubscriptions(in: scene)
-            await store.refreshEntitlement()   // reflect a just-made cancellation
-        }
-    }
-
-    // MARK: Free vs Pro comparison
-
-    /// One cell in the comparison: a tick, a cross, or a short value (energy).
-    private enum CompareCell { case yes, no, value(String) }
-
-    private var comparisonCard: some View {
-        CXCard {
-            VStack(spacing: 0) {
-                // Column headers.
-                HStack(spacing: 0) {
-                    Text("What you get").font(CX.label(12)).foregroundStyle(CX.navySoft)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    Text("FREE").font(CX.label(12)).foregroundStyle(CX.navySoft).frame(width: 72)
-                    Text("PRO").font(CX.label(12)).foregroundStyle(CX.orange).frame(width: 72)
-                }
-                .padding(.bottom, 4)
-                compareRow("Simulator cases", free: .value("1"), pro: .value("All"))
-                compareRow("Credits every month", free: .no, pro: .value("1,000"))
-                compareRow("Clinical insights & AI tutor", free: .no, pro: .yes)
-                compareRow("Advanced & senior-level cases", free: .no, pro: .yes)
-                compareRow("Full mentor reasoning", free: .no, pro: .yes)
-            }.frame(maxWidth: .infinity)
-        }
-    }
-
-    private func compareRow(_ title: String, free: CompareCell, pro: CompareCell) -> some View {
-        VStack(spacing: 0) {
-            Divider().overlay(CX.hairline)
-            HStack(spacing: 0) {
-                Text(title).font(CX.body(14)).foregroundStyle(CX.navy)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                compareCell(free, valueTint: CX.navySoft).frame(width: 72)
-                compareCell(pro, valueTint: CX.teal).frame(width: 72)
-            }
-            .padding(.vertical, 11)
-        }
-    }
-
-    @ViewBuilder private func compareCell(_ c: CompareCell, valueTint: Color) -> some View {
-        switch c {
-        case .yes:
-            Image(systemName: "checkmark.circle.fill").font(.system(size: 19)).foregroundStyle(CX.teal)
-        case .no:
-            Image(systemName: "xmark.circle.fill").font(.system(size: 19)).foregroundStyle(CX.navySoft.opacity(0.3))
-        case .value(let s):
-            Text(s).font(CX.heading(15)).foregroundStyle(valueTint)
-                .lineLimit(1).minimumScaleFactor(0.6).allowsTightening(true)
-                .multilineTextAlignment(.center)
-        }
-    }
-
-    // MARK: Actions
-
-    private func subscribe() async {
-        guard let id = selectedID, let plan = store.plans.first(where: { $0.id == id }) else { return }
-        working = true; message = nil
-        defer { working = false }
-        do {
-            switch try await store.purchase(plan) {
-            case .success: dismiss()
-            case .pending:  message = "Your purchase is pending approval."
-            case .cancelled: break
-            }
-        } catch {
-            message = "Purchase couldn't be completed. Please try again."
-        }
-    }
-
-    private func restore() async {
-        working = true; message = nil
-        await store.restore()
-        working = false
-        if store.isPro { dismiss() } else { message = "No active subscription found to restore." }
     }
 }

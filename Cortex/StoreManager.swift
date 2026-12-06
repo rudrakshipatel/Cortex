@@ -48,6 +48,10 @@ final class StoreManager: ObservableObject {
     @Published private(set) var proWillRenew = false
     /// When the current Pro period ends.
     @Published private(set) var proExpiration: Date?
+    /// When this subscriber first got Pro ("Member since …").
+    @Published private(set) var proSince: Date?
+    /// App Store product behind the active Pro entitlement (yearly vs monthly).
+    @Published private(set) var proProductID: String?
     @Published private(set) var purchasingID: String?
     @Published private(set) var loadFailed = false
     /// AI credit top-up packs; `product` is nil until loaded from the store.
@@ -192,6 +196,20 @@ final class StoreManager: ObservableObject {
         }
     }
 
+    /// Attach the signed-in account's email + name to the RevenueCat customer
+    /// (the `$email` / `$displayName` attributes), so subscribers can be looked
+    /// up and contacted from the RevenueCat dashboard. Call after `identify`, so
+    /// the attributes land on the Supabase-uid customer, not an anonymous one.
+    func setContact(email: String?, name: String?) async {
+        guard RevenueCatConfig.isConfigured, Self.didConfigure, !Purchases.shared.isAnonymous else { return }
+        let email = email?.trimmingCharacters(in: .whitespaces)
+        let name = name?.trimmingCharacters(in: .whitespaces)
+        if let email, !email.isEmpty { Purchases.shared.attribution.setEmail(email) }
+        if let name, !name.isEmpty { Purchases.shared.attribution.setDisplayName(name) }
+        // Push now rather than waiting for the next background/foreground.
+        _ = try? await Purchases.shared.syncAttributesAndOfferingsIfNeeded()
+    }
+
     /// Present Apple's offer-code redemption sheet (for the codes you generate in
     /// App Store Connect, e.g. a code that grants the free trial). After the user
     /// redeems, the entitlement updates automatically via `customerInfoStream`.
@@ -207,6 +225,20 @@ final class StoreManager: ObservableObject {
         isPro = ent?.isActive == true
         proWillRenew = ent?.willRenew ?? false
         proExpiration = ent?.expirationDate
+        proSince = ent?.originalPurchaseDate
+        proProductID = ent?.productIdentifier
+    }
+
+    /// "Yearly" / "Monthly" for the active subscription, nil if unknown.
+    var proPlanName: String? {
+        guard let id = proProductID else { return nil }
+        if let plan = plans.first(where: { $0.package.storeProduct.productIdentifier == id }) {
+            return plan.isAnnual ? "Yearly" : "Monthly"
+        }
+        let l = id.lowercased()
+        if l.contains("year") || l.contains("annual") { return "Yearly" }
+        if l.contains("month") { return "Monthly" }
+        return nil
     }
 
     /// React to entitlement changes (renewals, expirations, cross-device restores).
@@ -229,7 +261,11 @@ private extension ProPlan {
         self.isAnnual = package.packageType == .annual
         // Per-month equivalent of the annual price (for "$20/mo, billed yearly").
         if self.isAnnual {
-            let perMonth = product.pricePerMonth ?? NSDecimalNumber(decimal: product.price / 12)
+            // Round to the cent (StoreKit's pricePerMonth truncates: $239.99 → $19.99,
+            // which understates the real $19.999… — show $20.00).
+            let perMonth = NSDecimalNumber(decimal: product.price / 12).rounding(
+                accordingToBehavior: NSDecimalNumberHandler(roundingMode: .plain, scale: 2,
+                    raiseOnExactness: false, raiseOnOverflow: false, raiseOnUnderflow: false, raiseOnDivideByZero: false))
             self.monthlyEquivalentString = product.priceFormatter?.string(from: perMonth)
         } else {
             self.monthlyEquivalentString = nil

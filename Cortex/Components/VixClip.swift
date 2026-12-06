@@ -61,15 +61,50 @@ private struct RiveStage: View {
     init(fileName: String, size: CGFloat) {
         // No state-machine / animation name is passed, so Rive auto-plays the
         // artboard's default — nothing to keep in sync with the .riv internals.
+        // StateObject's initialiser is an @autoclosure: building the model inside
+        // the call means the .riv is loaded ONCE per view identity, not on every
+        // parent re-render (which used to reload the file each time).
+        _vm = StateObject(wrappedValue: Self.makeModel(fileName))
+        self.size = size
+    }
+
+    private static func makeModel(_ fileName: String) -> RiveViewModel {
         let model = RiveViewModel(fileName: fileName)
         model.fit = .contain   // show the whole doctor, uncropped
-        _vm = StateObject(wrappedValue: model)
-        self.size = size
+        return model
     }
 
     var body: some View {
         vm.view()
             .frame(width: size, height: size)
             .clipShape(RoundedRectangle(cornerRadius: size * 0.16, style: .continuous))
+    }
+}
+
+/// Dr. Vix sitting cross-legged, typing on a laptop (`Doctor_Typing.riv`,
+/// artboard 1199×1312, transparent, 8 s loop). Unclipped, so it can sit on top
+/// of a tile and spill over its edges (Me ▸ Insights button, Insights header).
+/// Pass the height; the width follows the artboard's aspect ratio.
+struct DoctorTyping: View {
+    var height: CGFloat
+    @StateObject private var vm: RiveViewModel = {
+        let model = RiveViewModel(fileName: "Doctor_Typing", animationName: "Typing")
+        model.fit = .contain
+        return model
+    }()
+
+    static let aspect: CGFloat = 1199.0 / 1312.0
+
+    var body: some View {
+        Group {
+            if Bundle.main.url(forResource: "Doctor_Typing", withExtension: "riv") != nil {
+                vm.view()
+            } else {
+                Image("DrVix").resizable().scaledToFit()
+            }
+        }
+        .frame(width: height * Self.aspect, height: height)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }

@@ -1,4 +1,5 @@
 import SwiftUI
+import CoreText
 
 /// Curion design system — an editorial, warm-paper look: cream paper, deep
 /// aubergine ink, and a small set of saturated print accents (tomato, mustard,
@@ -13,6 +14,8 @@ enum CX {
     static let privacyURL = URL(string: "https://www.cortexcases.com/privacy")!
     /// Player feedback survey (Google Form), opened from the Me tab.
     static let feedbackURL = URL(string: "https://docs.google.com/forms/d/e/1FAIpQLSc7iu98VDG4CHxWW9Q3AuNn8h2oYjuULdNTEkPoPl4nrqSfYg/viewform")!
+    /// App Store "Write a Review" page for Curion (Me ▸ Rate Curion).
+    static let rateURL = URL(string: "https://apps.apple.com/app/id6784620799?action=write-review")!
 
     /// "Curion • v1.0.4" — read from the bundle so it tracks MARKETING_VERSION
     /// instead of drifting out of date in two hand-edited strings.
@@ -22,36 +25,63 @@ enum CX {
     }
 
     // MARK: Print palette (new names)
-    static let ink        = Color(hex: 0x241A2E)   // deep aubergine — text, CTAs, tab bar
-    static let inkSoft    = Color(hex: 0x3A2E44)
-    static let cream      = Color(hex: 0xF8F0E7)   // paper
-    static let creamCard  = Color(hex: 0xF4E7D3)   // warm cream card (case Basic Info page)
-    static let paper      = Color(hex: 0xFCF7F1)   // raised paper (cards)
+    // Light / dark pairs. Dark mode is NOT black: its paper is the deep aubergine
+    // deep plum 0x1A121E (as in Pokito), with 0x24172D raised cards and cream text.
+    // Accent colours (tomato, mustard, blue, olive, purple) are the same in both.
+    static let ink        = Color.dyn(0x241A2E, 0xF6ECE1)   // text, outlines, icons (cream in dark)
+    /// Ink as a FILL — CTAs, pills, the tab bar, dark tiles. Stays dark in dark
+    /// mode (a lifted aubergine) so the cream/white text on it keeps reading.
+    static let inkFill    = Color.dyn(0x241A2E, 0x24172D)
+    /// Primary button / selected-pill FILL. Ink in light mode; in dark mode it
+    /// flips to cream (Pokito-style) so CTAs pop against the aubergine.
+    static let cta        = Color.dyn(0x241A2E, 0xF5ECE2)
+    /// Label/icon colour ON a `cta` fill (white in light, aubergine in dark).
+    static let onCta      = Color.dyn(0xFFFFFF, 0x1A121E)
+    static let ctaSoft    = Color.dyn(0x3A2E44, 0xFFF8EF)
+    /// Cream-in-light text on a `cta` fill (selected cards/pills that used cream).
+    static let onCtaCream = Color.dyn(0xF8F0E7, 0x1A121E)
+    /// Accent ON a `cta` fill: mustard in light, tomato on the cream dark-mode pill.
+    static let ctaAccent  = Color.dyn(0xE3A23E, 0xC4432F)
+    /// Light hairline that outlines dark tiles/bars in dark mode (clear in light).
+    static let tileEdge   = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.13) : .clear })
+    /// Always-dark ink, for text on bright fills (mustard tiles, notebook paper)
+    /// and for shadows — never flips in dark mode.
+    static let inkFixed   = Color(hex: 0x241A2E)
+    static let inkSoft    = Color.dyn(0x3A2E44, 0x5A4673)
+    static let cream      = Color(hex: 0xF8F0E7)            // cream TEXT on coloured fills (fixed)
+    static let creamCard  = Color.dyn(0xF4E7D3, 0x24172D)   // warm cream card (case Basic Info page)
+    static let paper      = Color.dyn(0xFCF7F1, 0x1A121E)   // raised paper (cards) — in dark, same as the bg (outlined, Pokito)
     static let tomato     = Color(hex: 0xC4432F)
     static let mustard    = Color(hex: 0xE3A23E)
     static let blue       = Color(hex: 0x33719F)
     static let olive      = Color(hex: 0x667A2E)
-    static let muted      = Color(hex: 0x6E6470)   // secondary text (grey-plum)
-    static let purple     = Color(hex: 0x6A4C93)   // Insights button
+    static let muted      = Color.dyn(0x6E6470, 0xB3A7B8)   // secondary text (grey-plum)
+    static let purple     = Color(hex: 0x6A4C93)            // Insights button
+    /// Soft tile fills that used to be hard-coded light colours.
+    static let sand       = Color.dyn(0xF7E6C4, 0x45361F)
+    static let sandLight  = Color.dyn(0xFAEFD9, 0x3C3024)
+    static let lavender   = Color.dyn(0xF4EEF9, 0x382B48)
 
     // MARK: Core palette (original names → print values)
     static let teal       = olive                  // brand / "correct"
     static let tealDark   = Color(hex: 0x52641F)
-    static let tealSoft   = Color(hex: 0xE7EAD3)   // tinted fills
+    static let tealSoft   = Color.dyn(0xE7EAD3, 0x39402A)   // tinted fills
     static let orange     = tomato                 // accent / selection
     static let orangeDark = Color(hex: 0xA33524)
-    static let orangeSoft = Color(hex: 0xF5DDD3)
+    static let orangeSoft = Color.dyn(0xF5DDD3, 0x4A2B2C)
     static let navy       = ink                    // headings
     static let navySoft   = muted                  // secondary text
     static let gold       = mustard                // stat numbers / XP
     static let red        = Color(hex: 0xC43A2C)   // wrong / incorrect
-    static let slate      = Color(hex: 0x8F8590)   // neutral — no verdict either way
+    static let slate      = Color.dyn(0x8F8590, 0xA59AAC)   // neutral — no verdict either way
 
     // MARK: Surfaces
-    static let bgTop      = cream
-    static let bgBottom   = Color(hex: 0xF5EADF)
+    static let bgTop      = Color.dyn(0xF8F0E7, 0x1A121E)   // app paper — deep plum in dark (Pokito)
+    static let bgBottom   = Color.dyn(0xF5EADF, 0x1A121E)
     static let card       = paper
-    static let hairline   = Color(hex: 0xE3D7CA)
+    static let hairline   = Color.dyn(0xE3D7CA, 0x352C38)
+    /// Row separators — a touch brighter than card outlines in dark mode.
+    static let divider    = Color.dyn(0xE3D7CA, 0x4A424D)
 
     // MARK: Gradients (kept as gradients for API compatibility; nearly flat)
     static var appBackground: LinearGradient {
@@ -62,7 +92,7 @@ enum CX {
     static var warmBackground: LinearGradient { appBackground }
     /// The primary call-to-action fill — Curion CTAs are solid ink.
     static var orangeButton: LinearGradient {
-        LinearGradient(colors: [inkSoft, ink], startPoint: .top, endPoint: .bottom)
+        LinearGradient(colors: [ctaSoft, cta], startPoint: .top, endPoint: .bottom)
     }
     static var tealButton: LinearGradient {
         LinearGradient(colors: [olive, tealDark], startPoint: .top, endPoint: .bottom)
@@ -71,13 +101,31 @@ enum CX {
         LinearGradient(colors: [mustard, Color(hex: 0xCF8F2C)], startPoint: .top, endPoint: .bottom)
     }
     static var navyBar: LinearGradient {
-        LinearGradient(colors: [inkSoft, ink], startPoint: .top, endPoint: .bottom)
+        LinearGradient(colors: [inkSoft, inkFill], startPoint: .top, endPoint: .bottom)
     }
 
     // MARK: Type — high-contrast serif display over a clean sans
+    /// Fraunces (bundled variable font, the Pokito look) — Me-tab header only.
+    /// Optical size follows the point
+    /// size, so big titles get the sharp high-contrast cut and small text a
+    /// sturdier one. Falls back to the system serif where the font isn't bundled.
+    private static let hasDisplayFont: Bool = {
+        CXFonts.register()
+        return UIFont(name: "Fraunces-Regular", size: 12) != nil
+            || !UIFont.fontNames(forFamilyName: "Fraunces").isEmpty
+    }()
+    private static func display(_ size: CGFloat, _ weight: Font.Weight) -> Font {
+        guard hasDisplayFont else { return .system(size: size, weight: weight, design: .serif) }
+        return Font(CXFonts.fraunces(size: size, weight: CXFonts.wght(weight)))
+    }
     /// Display serif (New York) — screen titles, card titles, big numbers.
     static func title(_ size: CGFloat = 28) -> Font {
         .system(size: size, weight: .semibold, design: .serif)
+    }
+    /// Fraunces (Pokito's display serif) — used ONLY on the Me tab header:
+    /// the "Profile" title, the avatar letter and the user's name.
+    static func fraunces(_ size: CGFloat, _ weight: Font.Weight = .semibold) -> Font {
+        display(size, weight)
     }
     /// Section / emphasis heading. Sans so it reads cleanly in buttons & rows.
     static func heading(_ size: CGFloat = 20) -> Font {
@@ -96,10 +144,66 @@ enum CX {
 
     /// Maps a legacy CTA face colour to its Curion equivalent: the old orange
     /// call-to-action becomes solid ink; everything else keeps its colour.
-    static func ctaFace(_ c: Color) -> Color { (c == orange || c == teal) ? ink : c }
+    static func ctaFace(_ c: Color) -> Color { (c == orange || c == teal || c == ink || c == inkFill) ? cta : c }
+}
+
+/// Registers and builds the bundled display font (Fraunces variable, SIL OFL —
+/// see Fonts/OFL.txt).
+enum CXFonts {
+    private static var done = false
+    static func register() {
+        guard !done else { return }
+        done = true
+        for name in ["Fraunces"] {
+            if let url = Bundle.main.url(forResource: name, withExtension: "ttf") {
+                CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
+            }
+        }
+    }
+    /// SwiftUI weight → Fraunces `wght` axis value (tuned to match Pokito).
+    static func wght(_ w: Font.Weight) -> CGFloat {
+        switch w {
+        case .ultraLight: return 200
+        case .thin:       return 250
+        case .light:      return 320
+        case .regular:    return 400
+        case .medium:     return 440
+        case .semibold:   return 500
+        case .bold:       return 580
+        case .heavy:      return 760
+        case .black:      return 880
+        default:          return 500
+        }
+    }
+    /// Optical size: big titles use the sharp, high-contrast display cut (as
+    /// Pokito does); smaller serif text steps down to sturdier cuts.
+    static func opsz(for size: CGFloat) -> CGFloat {
+        size >= 34 ? 144 : max(size, 9)
+    }
+    private static var cache: [String: UIFont] = [:]
+    /// Fraunces at `size` with explicit weight and optical size (9–144).
+    static func fraunces(size: CGFloat, weight: CGFloat) -> UIFont {
+        let key = "\(size)-\(weight)"
+        if let f = cache[key] { return f }
+        let axes: [UInt32: CGFloat] = [
+            0x7767_6874: weight,                      // 'wght'
+            0x6F70_737A: opsz(for: size),             // 'opsz'
+        ]
+        let desc = UIFontDescriptor(fontAttributes: [
+            .family: "Fraunces",
+            UIFontDescriptor.AttributeName(rawValue: kCTFontVariationAttribute as String): axes,
+        ])
+        let font = UIFont(descriptor: desc, size: size)
+        cache[key] = font
+        return font
+    }
 }
 
 extension Color {
+    /// A colour that switches with light / dark mode.
+    static func dyn(_ light: UInt, _ dark: UInt) -> Color {
+        Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: dark) : UIColor(hex: light) })
+    }
     init(hex: UInt, alpha: Double = 1) {
         self.init(
             .sRGB,
@@ -108,6 +212,13 @@ extension Color {
             blue:  Double(hex & 0xff) / 255,
             opacity: alpha
         )
+    }
+}
+
+extension UIColor {
+    convenience init(hex: UInt) {
+        self.init(red: CGFloat((hex >> 16) & 0xff) / 255, green: CGFloat((hex >> 8) & 0xff) / 255,
+                  blue: CGFloat(hex & 0xff) / 255, alpha: 1)
     }
 }
 
@@ -277,6 +388,8 @@ struct CXTileBackground: View {
             .fill(color)
             .overlay(CXPattern(kind: pattern, color: patternColor)
                 .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous)))
+            .overlay(RoundedRectangle(cornerRadius: corner, style: .continuous)
+                .strokeBorder(color == CX.inkFill ? CX.tileEdge : .clear, lineWidth: 1))
     }
 }
 
@@ -309,11 +422,11 @@ struct CXTone {
     let discIcon: Color
 
     static let all: [CXTone] = [
-        CXTone(fill: CX.blue,    pattern: .rings,   text: .white,  sub: .white.opacity(0.86), disc: CX.ink,     discIcon: .white),
-        CXTone(fill: CX.ink,     pattern: .grid,    text: CX.cream, sub: CX.cream.opacity(0.74), disc: CX.mustard, discIcon: CX.ink),
-        CXTone(fill: CX.tomato,  pattern: .ripples, text: .white,  sub: .white.opacity(0.88), disc: CX.ink,     discIcon: .white),
-        CXTone(fill: CX.mustard, pattern: .hatch,   text: CX.ink,  sub: CX.ink.opacity(0.74), disc: CX.ink,     discIcon: .white),
-        CXTone(fill: CX.olive,   pattern: .waves,   text: .white,  sub: .white.opacity(0.86), disc: CX.ink,     discIcon: .white),
+        CXTone(fill: CX.blue,    pattern: .rings,   text: .white,  sub: .white.opacity(0.86), disc: CX.inkFixed, discIcon: .white),
+        CXTone(fill: CX.inkFill, pattern: .grid,    text: CX.cream, sub: CX.cream.opacity(0.74), disc: CX.mustard, discIcon: CX.inkFixed),
+        CXTone(fill: CX.tomato,  pattern: .ripples, text: .white,  sub: .white.opacity(0.88), disc: CX.inkFixed, discIcon: .white),
+        CXTone(fill: CX.mustard, pattern: .hatch,   text: CX.inkFixed, sub: CX.inkFixed.opacity(0.74), disc: CX.inkFixed, discIcon: .white),
+        CXTone(fill: CX.olive,   pattern: .waves,   text: .white,  sub: .white.opacity(0.86), disc: CX.inkFixed, discIcon: .white),
     ]
     static func at(_ i: Int) -> CXTone { all[((i % all.count) + all.count) % all.count] }
     /// Stable tone for a name (so a card keeps its colour between launches).
@@ -347,13 +460,16 @@ struct CXBadge<Icon: View>: View {
     var size: CGFloat = 64
     var actionIcon: String? = "play.fill"
     var tone: CXTone
+    /// White disc behind the icon. Off for icons that bring their own backing
+    /// (e.g. `SpecialtySticker`'s die-cut edge).
+    var disc: Bool = true
     @ViewBuilder var icon: Icon
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
             icon
                 .frame(width: size, height: size)
-                .background(Circle().fill(Color.white))
-                .shadow(color: .black.opacity(0.10), radius: 6, y: 3)
+                .background { if disc { Circle().fill(Color.white) } }
+                .shadow(color: .black.opacity(disc ? 0.10 : 0), radius: 6, y: 3)
             if let actionIcon {
                 Image(systemName: actionIcon)
                     .font(.system(size: size * 0.17, weight: .bold))
@@ -387,7 +503,7 @@ struct CXToneCard<Content: View>: View {
         content
             .padding(padding)
             .cxTile(tone.fill, pattern: tone.pattern, corner: corner)
-            .shadow(color: CX.ink.opacity(0.12), radius: 10, y: 5)
+            .shadow(color: CX.inkFixed.opacity(0.12), radius: 10, y: 5)
     }
 }
 
@@ -396,12 +512,19 @@ extension CXTone {
     /// A soft pastel of the tone (blue → powder, ink → lavender, tomato → blush,
     /// mustard → butter, olive → sage).
     var pastel: Color {
-        if fill == CX.blue    { return Color(hex: 0xDCE8F2) }
-        if fill == CX.tomato  { return Color(hex: 0xF7DDD7) }
-        if fill == CX.mustard { return Color(hex: 0xFAEFC8) }
-        if fill == CX.olive   { return Color(hex: 0xE2EAD3) }
-        return Color(hex: 0xE6DDF1)
+        if fill == CX.blue    { return .dyn(0xDCE8F2, 0x26364A) }
+        if fill == CX.tomato  { return .dyn(0xF7DDD7, 0x4A2A2B) }
+        if fill == CX.mustard { return .dyn(0xFAEFC8, 0x45371F) }
+        if fill == CX.olive   { return .dyn(0xE2EAD3, 0x343D26) }
+        return .dyn(0xE6DDF1, 0x3A2C4A)
     }
     /// The tone as a text/icon colour that reads on paper (mustard is deepened).
-    var deep: Color { fill == CX.mustard ? Color(hex: 0xB07A1E) : fill }
+    var deep: Color {
+        if fill == CX.mustard { return .dyn(0xB07A1E, 0xE3A23E) }
+        if fill == CX.inkFill { return CX.ink }
+        if fill == CX.blue    { return .dyn(0x33719F, 0x7FB0D6) }
+        if fill == CX.olive   { return .dyn(0x667A2E, 0xA9BC6C) }
+        if fill == CX.tomato  { return .dyn(0xC4432F, 0xE77B66) }
+        return fill
+    }
 }

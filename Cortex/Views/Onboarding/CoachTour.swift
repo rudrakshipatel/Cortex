@@ -23,6 +23,8 @@ enum CoachTarget: Hashable {
     case levelCard                                            // Me level + score card
     case shopButton                                           // Me coins → Shop
     case goPro                                                // top bar GO PRO
+    case homePatient                                          // Home random patient (title + See My Patient)
+    case homeMakeCases                                        // Home "Make Your Own Cases" card
 }
 
 /// One tour step: which element to spotlight, which tab it lives on, and copy.
@@ -105,8 +107,8 @@ final class CoachTour: ObservableObject {
     @Published private(set) var isActive = false
     @Published private(set) var index = 0
 
-    /// The onboarding steps — Simulator and Practice only (Leagues and Me are not
-    /// toured). In exact order.
+    /// The onboarding steps — Simulator, Practice, then Home last so the tour
+    /// always ends on the first tab (Me is not toured). In exact order.
     let steps: [CoachStep] = [
         .init(target: .simulatorTab, tab: 1,
               title: "Simulator",
@@ -123,14 +125,23 @@ final class CoachTour: ObservableObject {
         .init(target: .practiceFirstBucket, tab: 2,
               title: "Clinical cases",
               body: "Browse and solve individual practice cases at your own pace. Build your knowledge across different medical disciplines."),
+        .init(target: .homeTab, tab: 0,
+              title: "Home",
+              body: "Your starting point every day. Open Curion and a new patient is already waiting for you here."),
+        .init(target: .homePatient, tab: 0,
+              title: "Your random patient",
+              body: "A random simulator case picked for you. Tap See My Patient to read their story, then take a history, examine, order tests, and make your diagnosis and treatment plan."),
+        .init(target: .homeMakeCases, tab: 0,
+              title: "Make your own cases",
+              body: "Coming soon: build your own patient. Write their story, set the exam findings and results, then solve it like any other case."),
     ]
 
     var current: CoachStep? { steps.indices.contains(index) ? steps[index] : nil }
     /// True once past the final step — the completion card is showing.
     var showingCompletion: Bool { isActive && index >= steps.count }
-    /// The tab that should be selected for the active index (Simulator while
-    /// completing, so the user ends up on the main sim-case page).
-    var desiredTab: Int { current?.tab ?? 1 }
+    /// The tab that should be selected for the active index (Home while
+    /// completing, so the user ends up on the first tab).
+    var desiredTab: Int { current?.tab ?? 0 }
 
     /// The element the current step highlights — the id a hosting ScrollView
     /// scrolls into view before the spotlight reveals.
@@ -154,6 +165,9 @@ final class CoachTour: ObservableObject {
     /// No-op before sign-in or if already seen. Returns whether it started.
     @discardableResult
     func startIfNeeded() -> Bool {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["CX_DEMO"] != nil { return false }   // marketing captures
+        #endif
         guard !isActive,
               SupabaseService.shared.isSignedIn,
               let uid = userId,
@@ -415,16 +429,16 @@ private struct CoachOverlayView: View {
                 }
                 Button { withAnimation(.easeInOut(duration: 0.28)) { tour.next() } } label: {
                     Text(tour.index == tour.steps.count - 1 ? "Finish" : "Next")
-                        .font(CX.heading(16)).foregroundStyle(.white)
+                        .font(CX.heading(16)).foregroundStyle(CX.onCta)
                         .frame(maxWidth: .infinity).padding(.vertical, 13)
-                        .background(CX.ink, in: Capsule())
+                        .background(CX.cta, in: Capsule())
                 }
             }
         }
         .padding(18)
         .background(CX.card, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(CX.hairline, lineWidth: 1.5))
-        .shadow(color: CX.navy.opacity(0.18), radius: 18, y: 8)
+        .shadow(color: CX.inkFixed.opacity(0.18), radius: 18, y: 8)
     }
 }
 
@@ -451,15 +465,15 @@ private struct CoachCompletionCard: View {
                 .font(CX.body(15)).foregroundStyle(CX.navySoft)
                 .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
             Button(action: onDone) {
-                Text("Let's get started").font(CX.heading(18)).foregroundStyle(.white)
+                Text("Let's get started").font(CX.heading(18)).foregroundStyle(CX.onCta)
                     .frame(maxWidth: .infinity).padding(.vertical, 14)
-                    .background(CX.ink, in: Capsule())
+                    .background(CX.cta, in: Capsule())
             }
             .padding(.top, 4)
         }
         .padding(22)
         .background(CX.card, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .shadow(color: CX.navy.opacity(0.2), radius: 24, y: 10)
+        .shadow(color: CX.inkFixed.opacity(0.2), radius: 24, y: 10)
     }
 }
 
@@ -473,19 +487,22 @@ struct CortexTabBar: View {
     var enabled: Bool = true
     @Namespace private var pill
 
-    private let items: [(icon: String, label: String, target: CoachTarget)] = [
-        ("house.fill", "Home", .homeTab),
-        ("waveform", "Simulator", .simulatorTab),
-        ("stethoscope", "Practice", .practiceTab),
-        ("checklist", "MCQ", .mcqTab),
-        ("pawprint.fill", "Me", .meTab),
-    ]
+    /// `tag` is the tab index in MainTabView (fixed, so hiding a tab doesn't
+    /// shift the others).
+    private let items: [(tag: Int, icon: String, label: String, target: CoachTarget)] = [
+        (0, "house.fill", "Home", .homeTab),
+        (1, "waveform", "Simulator", .simulatorTab),
+        (2, "stethoscope", "Practice", .practiceTab),
+        (3, "checklist", "MCQ", .mcqTab),
+        (4, "pawprint.fill", "Me", .meTab),
+    ].filter { $0.tag != 3 || FeatureFlags.mcqEnabled }
 
     /// Floating ink capsule; the selected tab sits in a cream pill (icon + label)
     /// that slides between items.
     var body: some View {
         HStack(spacing: 4) {
-            ForEach(Array(items.enumerated()), id: \.offset) { i, item in
+            ForEach(items, id: \.tag) { item in
+                let i = item.tag
                 let on = selection == i
                 Button {
                     if enabled {
@@ -504,7 +521,7 @@ struct CortexTabBar: View {
                                 .transition(.opacity.combined(with: .scale(scale: 0.8, anchor: .leading)))
                         }
                     }
-                    .foregroundStyle(on ? CX.ink : CX.cream.opacity(0.85))
+                    .foregroundStyle(on ? CX.inkFixed : CX.cream.opacity(0.85))
                     .padding(.horizontal, on ? 16 : 0)
                     .frame(maxWidth: on ? nil : .infinity)
                     .frame(height: 50)
@@ -522,8 +539,9 @@ struct CortexTabBar: View {
             }
         }
         .padding(6)
-        .background(Capsule(style: .continuous).fill(CX.ink))
-        .shadow(color: CX.ink.opacity(0.28), radius: 16, y: 8)
+        .background(Capsule(style: .continuous).fill(CX.inkFill))
+        .overlay(Capsule(style: .continuous).strokeBorder(CX.tileEdge, lineWidth: 1))
+        .shadow(color: CX.inkFixed.opacity(0.28), radius: 16, y: 8)
         .padding(.horizontal, 22)
         .padding(.top, 6)
         .padding(.bottom, 2)

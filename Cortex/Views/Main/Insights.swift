@@ -4,17 +4,21 @@ import SwiftUI
 /// bulb). Tapping it pushes `InsightsView` inside the Me tab.
 struct InsightsButton: View {
     var body: some View {
-        HStack(spacing: 12) {
+        VStack(alignment: .leading, spacing: 5) {
             Text("Insights").font(CX.title(24)).foregroundStyle(.white)
-            Spacer()
-            Image(systemName: "lightbulb.fill")
-                .font(.system(size: 26, weight: .semibold))
-                .foregroundStyle(CX.mustard)
+            Text("See where you lose marks: your weakest skills, repeat mistakes and notes from every case.")
+                .font(CX.body(13)).foregroundStyle(.white.opacity(0.85))
+                .lineLimit(3).fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.horizontal, 22)
-        .frame(maxWidth: .infinity, minHeight: 76)
+        .padding(.leading, 22).padding(.trailing, 140).padding(.vertical, 18)
+        .frame(maxWidth: .infinity, minHeight: 108, alignment: .leading)
         .cxTile(CX.purple, pattern: .ripples)
-        .shadow(color: CX.ink.opacity(0.12), radius: 10, y: 5)
+        .shadow(color: CX.inkFixed.opacity(0.12), radius: 10, y: 5)
+        // Dr. Vix sits on the right of the bar, typing — oversized so his
+        // upper body rises above the tile's top edge.
+        .overlay(alignment: .bottomTrailing) {
+            DoctorTyping(height: 146).offset(x: 6, y: -2)
+        }
         .contentShape(Rectangle())
     }
 }
@@ -50,12 +54,13 @@ struct InsightsView: View {
                             // below the status bar with its coils in view.
                             Color.clear.frame(height: 0).id("notebook")
                             NotebookPage(content: SkillNotes(c, totals))
+                                .environment(\.colorScheme, .light)   // paper notebook stays paper in dark mode
                                 .transition(.opacity.combined(with: .move(edge: .bottom)))
                         }
 
                         AverageScoreCard().cxEntrance(delay: 0.15)
                     }
-                    .padding(.horizontal, 18).padding(.top, 8).padding(.bottom, 32)
+                    .padding(.horizontal, 18).padding(.top, 56).padding(.bottom, 32)
                 }
             }
         }
@@ -86,20 +91,21 @@ struct InsightsView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Insights").font(CX.title(34)).foregroundStyle(.white)
                     Text(heroLine).font(CX.body(14)).foregroundStyle(.white.opacity(0.85))
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                Spacer()
-                Image(systemName: "lightbulb.fill")
-                    .font(.system(size: 34, weight: .semibold))
-                    .foregroundStyle(CX.mustard)
-                    .frame(width: 70, height: 70)
-                    .background(Circle().fill(.white.opacity(0.14)))
-                    .overlay(Circle().stroke(.white.opacity(0.25), lineWidth: 1.5))
+                Spacer(minLength: 0)
             }
+            .padding(.trailing, 150)   // keep the text clear of Dr. Vix
         }
         .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
         .cxTile(CX.purple, pattern: .ripples, corner: 26)
         .shadow(color: CX.purple.opacity(0.28), radius: 14, y: 7)
+        // Dr. Vix typing on the right, larger than the header so he spills
+        // over its top edge.
+        .overlay(alignment: .bottomTrailing) {
+            DoctorTyping(height: 222).offset(x: 10, y: 0)
+        }
     }
 
     private var heroLine: String {
@@ -130,8 +136,8 @@ struct InsightsView: View {
     /// Strongest / Focus on, so the four read as one 2×2 grid.
     private var scoreTiles: some View {
         HStack(spacing: 10) {
-            tile(kicker: "LIFETIME SCORE", value: "\(app.lifetimeXP)", sub: "total points", tone: .mustard)
-            tile(kicker: "CASES", value: "\(app.casesFinished)", sub: "solved", tone: .blue)
+            tile(kicker: "LIFETIME SCORE", value: "\(demo != nil ? 702 : app.lifetimeXP)", sub: "total points", tone: .mustard)
+            tile(kicker: "CASES", value: "\(demo?.cases ?? app.casesFinished)", sub: "solved", tone: .blue)
         }
         .fixedSize(horizontal: false, vertical: true)
     }
@@ -146,7 +152,7 @@ struct InsightsView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .padding(12)
         .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(tone.fill))   // solid, no pattern
-        .shadow(color: CX.ink.opacity(0.12), radius: 8, y: 4)
+        .shadow(color: CX.inkFixed.opacity(0.12), radius: 8, y: 4)
     }
 
     // MARK: Pentagon card
@@ -175,7 +181,7 @@ struct InsightsView: View {
         }
         .padding(18)
         .background(
-            RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color(hex: 0xF4EEF9))
+            RoundedRectangle(cornerRadius: 22, style: .continuous).fill(CX.lavender)
                 .overlay(CXPattern(kind: .dots, color: CX.purple, opacity: 0.10, fadeFrom: .topTrailing)
                     .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous)))
         )
@@ -271,7 +277,7 @@ struct CompetencyPentagon: View {
         let avg = totals.average(axes[i])
         let on = selected == axes[i]
         // Ink on mustard (like the Lifetime Score tile), white on the darker colours.
-        let onText: Color = axes[i] == .communication ? CX.ink : .white
+        let onText: Color = axes[i] == .communication ? CX.inkFixed : .white
         return VStack(spacing: 1) {
             Text(axes[i].label).font(CX.label(12)).foregroundStyle(on ? onText : CX.ink)
             Text(avg.map { String(Int($0.rounded())) } ?? "–")

@@ -1,113 +1,130 @@
 import SwiftUI
 
 // =============================================================================
-// Simulator — animated ICU "Live Monitor". A self-contained instrument panel: a
-// real patient monitor is a dark screen with neon traces, so this panel keeps
-// that instrument look (it reads as a device on screen) while the surrounding
-// sheet uses the app's light theme. ECG/Pleth scroll at the live heart rate and
-// RESP at the respiratory rate, all driven by the current vitals.
+// Simulator — animated "Live Monitor", drawn as ECG paper: a cream card with a
+// faint tomato millimetre grid, ink ECG, blue pleth and olive respiration traces,
+// and the readings in serif numbers underneath. Each trace's label sits on its own
+// line above the trace, so labels never collide with the waveform. ECG/Pleth
+// scroll at the live heart rate and RESP at the respiratory rate. The paper stays
+// light in dark mode too (it reads as a printed strip).
 // =============================================================================
 
 struct SimLiveMonitor: View {
     let vitals: SimVitals
 
-    // Monitor palette (instrument colours, not app chrome).
-    private let screen = Color(red: 0.03, green: 0.04, blue: 0.06)
-    private let ecgC   = Color(red: 1.0, green: 0.30, blue: 0.36)
-    private let respC  = Color(red: 0.20, green: 0.90, blue: 0.82)
-    private let plethC = Color(red: 1.0, green: 0.82, blue: 0.25)
-    private let hrC    = Color(red: 0.42, green: 0.92, blue: 0.55)
-    private let spo2C  = Color(red: 0.42, green: 0.72, blue: 1.0)
-    private let nibpC  = Color(red: 1.0, green: 0.45, blue: 0.70)
+    private let grid  = CX.tomato
+    private let inkC  = CX.inkFixed
+    private let paper = Color(hex: 0xFBF4EA)
+    private let tempC = Color(hex: 0xB07A1E)
 
     private var hr: Double { Double(vitals.hr ?? 72) }
     private var rr: Double { Double(vitals.rr ?? 16) }
 
     var body: some View {
         VStack(spacing: 0) {
-            header
-            WaveLane(color: ecgC, label: "II", bpm: hr, shape: SimWave.ecg)
-            lineDivider
-            WaveLane(color: respC, label: "RESP", bpm: rr, shape: SimWave.resp)
-            lineDivider
-            WaveLane(color: plethC, label: "Pleth", bpm: hr, shape: SimWave.pleth)
-            vitalsPanel
-        }
-        .background(screen, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(.white.opacity(0.08), lineWidth: 1))
-    }
-
-    private var header: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "power").font(.system(size: 12, weight: .bold)).foregroundStyle(hrC)
-                .frame(width: 24, height: 24).overlay(Circle().stroke(hrC.opacity(0.5), lineWidth: 1.5))
-            Text("ICU Monitor").font(.system(size: 13, weight: .semibold)).foregroundStyle(.white.opacity(0.85))
-            Spacer()
-            Circle().fill(hrC).frame(width: 7, height: 7)
-        }
-        .padding(.horizontal, 12).padding(.vertical, 9)
-        .background(Color.white.opacity(0.04))
-    }
-
-    private var lineDivider: some View { Rectangle().fill(.white.opacity(0.06)).frame(height: 1) }
-
-    private var vitalsPanel: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                monitorVital("ECG", vitals.hr.map(String.init) ?? "–", "bpm", hrC)
-                monitorVital("SpO₂", vitals.spo2.map { "\($0)" } ?? "–", "%", spo2C)
-                monitorVital("RESP", vitals.rr.map(String.init) ?? "–", "/min", plethC)
-                monitorVital("BP", vitals.bp ?? "–", "mmHg", nibpC)
+            HStack {
+                Text("LEAD II · 25 mm/s").font(.system(size: 10, weight: .bold)).kerning(1.2)
+                    .foregroundStyle(inkC.opacity(0.55))
+                Spacer()
+                MonitorLivePill()
             }
-            Rectangle().fill(.white.opacity(0.06)).frame(height: 1)
-            // Temp + any scoring the case carries (GCS / BMI / pain).
-            HStack(spacing: 0) {
-                ForEach(Array(extraVitals.enumerated()), id: \.offset) { _, v in
-                    monitorVital(v.label, v.value, v.unit, v.color)
-                }
+            .padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 6)
+
+            VStack(spacing: 0) {
+                lane("ECG",   inkC,    hr, SimWave.ecg,   height: 58)
+                lane("PLETH", CX.blue, hr, SimWave.pleth, height: 44)
+                lane("RESP",  CX.olive, rr, SimWave.resp, height: 44)
             }
+            .padding(.bottom, 4)
+            .background(PaperGrid(color: grid))
+
+            HStack(spacing: 0) {
+                num("HR",   vitals.hr.map(String.init) ?? "–",   "bpm",  CX.tomato)
+                num("SpO₂", vitals.spo2.map(String.init) ?? "–", "%",    CX.blue)
+                num("RR",   vitals.rr.map(String.init) ?? "–",   "/min", CX.olive)
+                num("BP",   vitals.bp ?? "–",                    "mmHg", inkC)
+                num("T°",   vitals.tempC.map { String(format: "%.1f", $0) } ?? "–", "°C", tempC)
+            }
+            .padding(.vertical, 12)
+            .overlay(alignment: .top) { Rectangle().fill(grid.opacity(0.25)).frame(height: 1) }
+
         }
-        .padding(.vertical, 8)
-        .background(Color.white.opacity(0.03))
-        .overlay(alignment: .top) { Rectangle().fill(.white.opacity(0.06)).frame(height: 1) }
+        .background(paper, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(grid.opacity(0.25), lineWidth: 1))
+        .shadow(color: CX.inkFixed.opacity(0.10), radius: 10, y: 5)
     }
 
-    /// Temp is always shown; GCS / BMI / pain appear only when the case provides them.
-    private var extraVitals: [(label: String, value: String, unit: String, color: Color)] {
-        var out: [(String, String, String, Color)] = []
-        out.append(("T°", vitals.tempC.map { String(format: "%.1f", $0) } ?? "–", "°C",
-                    Color(red: 0.98, green: 0.72, blue: 0.42)))
-        if let g = vitals.gcs {
-            let c: Color = g >= 14 ? .green : (g >= 9 ? .orange : .red)
-            out.append(("GCS", "\(g)", "/15", c))
+    /// One labelled trace: the label on its own line, the waveform beneath it.
+    private func lane(_ label: String, _ color: Color, _ bpm: Double,
+                      _ shape: @escaping (Double) -> Double, height: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(label).font(.system(size: 9, weight: .bold)).kerning(0.6).foregroundStyle(grid)
+                .padding(.leading, 10).padding(.top, 6)
+            WaveLane(color: color, bpm: bpm, shape: shape, lineWidth: 2, height: height)
         }
-        if let b = vitals.bmi {
-            out.append(("BMI", String(format: "%.1f", b), "kg/m²", .white.opacity(0.85)))
-        }
-        if let p = vitals.painScore {
-            let c: Color = p <= 3 ? .green : (p <= 6 ? .orange : .red)
-            out.append(("PAIN", "\(p)", "/10", c))
-        }
-        return out
     }
 
-    private func monitorVital(_ label: String, _ value: String, _ unit: String, _ color: Color) -> some View {
+    private func num(_ l: String, _ v: String, _ u: String, _ c: Color) -> some View {
         VStack(spacing: 1) {
-            Text(label).font(.system(size: 9, weight: .semibold)).foregroundStyle(color.opacity(0.8))
-            Text(value).font(.system(size: 24, weight: .bold)).foregroundStyle(color)
+            Text(l).font(.system(size: 9, weight: .bold)).kerning(0.8).foregroundStyle(c)
+            Text(v).font(.system(size: 22, weight: .semibold, design: .serif)).foregroundStyle(inkC)
                 .lineLimit(1).minimumScaleFactor(0.5)
-            Text(unit).font(.system(size: 8)).foregroundStyle(.white.opacity(0.35))
+            Text(u).font(.system(size: 8, weight: .medium)).foregroundStyle(inkC.opacity(0.45))
         }.frame(maxWidth: .infinity)
+    }
+}
+
+/// Small blinking "LIVE" pill.
+private struct MonitorLivePill: View {
+    @State private var on = true
+    var body: some View {
+        HStack(spacing: 5) {
+            Circle().fill(.white).frame(width: 5, height: 5).opacity(on ? 1 : 0.25)
+            Text("LIVE").font(.system(size: 9, weight: .heavy)).kerning(1.1)
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 8).padding(.vertical, 4)
+        .background(CX.tomato, in: Capsule())
+        .onAppear { withAnimation(.easeInOut(duration: 0.8).repeatForever()) { on = false } }
+    }
+}
+
+/// Millimetre ECG-paper grid: faint 1 mm lines, stronger every 5 mm.
+private struct PaperGrid: View {
+    var color: Color
+    var body: some View {
+        Canvas { ctx, size in
+            let s: CGFloat = 6
+            var minor = Path(), major = Path()
+            var i = 0
+            var x: CGFloat = 0
+            while x <= size.width {
+                if i % 5 == 0 { major.move(to: .init(x: x, y: 0)); major.addLine(to: .init(x: x, y: size.height)) }
+                else { minor.move(to: .init(x: x, y: 0)); minor.addLine(to: .init(x: x, y: size.height)) }
+                x += s; i += 1
+            }
+            i = 0
+            var y: CGFloat = 0
+            while y <= size.height {
+                if i % 5 == 0 { major.move(to: .init(x: 0, y: y)); major.addLine(to: .init(x: size.width, y: y)) }
+                else { minor.move(to: .init(x: 0, y: y)); minor.addLine(to: .init(x: size.width, y: y)) }
+                y += s; i += 1
+            }
+            ctx.stroke(minor, with: .color(color.opacity(0.08)), lineWidth: 0.5)
+            ctx.stroke(major, with: .color(color.opacity(0.20)), lineWidth: 0.8)
+        }
     }
 }
 
 // MARK: - One scrolling waveform lane
 
-private struct WaveLane: View {
+struct WaveLane: View {
     let color: Color
-    let label: String
     let bpm: Double
     let shape: (Double) -> Double
+    var lineWidth: CGFloat = 1.8
+    var height: CGFloat = 56
 
     var body: some View {
         TimelineView(.animation) { timeline in
@@ -127,14 +144,10 @@ private struct WaveLane: View {
                     if i == 0 { path.move(to: CGPoint(x: x, y: y)) }
                     else { path.addLine(to: CGPoint(x: x, y: y)) }
                 }
-                ctx.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: 1.8, lineJoin: .round))
-            }
-            .overlay(alignment: .topLeading) {
-                Text(label).font(.system(size: 9, weight: .bold)).foregroundStyle(color)
-                    .padding(.horizontal, 8).padding(.top, 4)
+                ctx.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round))
             }
         }
-        .frame(height: 56)
+        .frame(height: height)
         .padding(.horizontal, 4)
     }
 }

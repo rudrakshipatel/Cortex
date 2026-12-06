@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Dr. Vix — the DocRiddles fox mascot.
+/// Dr. Vix — the Curion mascot.
 /// If an image asset named "DrVix-<pose>" (e.g. "DrVix-hero") exists in the
 /// asset catalog it is used; otherwise an animated vector fox is drawn so the
 /// app is always complete and lively. Generated poses can be dropped in later.
@@ -40,7 +40,7 @@ private struct VectorFox: View {
     private let orange = CX.orange
     private let orangeDeep = Color(hex: 0xE0641F)
     private let cream = Color(hex: 0xFFF3E8)
-    private let dark = CX.navy
+    private let dark = CX.inkFixed
     private let blush = Color(hex: 0xF6A6B2)
 
     // Animation state
@@ -128,7 +128,7 @@ private struct VectorFox: View {
             Smile().stroke(dark, style: StrokeStyle(lineWidth: s * 0.02, lineCap: .round))
                 .frame(width: s * 0.14, height: s * 0.08).offset(y: s * 0.2)
 
-            // Stethoscope — the "Doc" in DocRiddles
+            // Stethoscope
             Image(systemName: "stethoscope")
                 .font(.system(size: s * 0.18, weight: .bold))
                 .foregroundStyle(CX.teal)

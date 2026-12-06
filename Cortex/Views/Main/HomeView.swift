@@ -233,14 +233,14 @@ struct DepartmentCard: View {
             }
             Spacer(minLength: 4)
             Button(action: onPlay) {
-                CXBadge(tone: t) { Text(dept.emoji).font(.system(size: 30)) }
+                CXBadge(tone: t, disc: false) { SpecialtySticker(specialty: dept.name) }
             }
             .buttonStyle(PressStyle())
         }
         .padding(.horizontal, 20).padding(.vertical, 18)
         .frame(maxWidth: .infinity, alignment: .leading)
         .cxTile(t.fill, pattern: t.pattern, corner: 26)
-        .shadow(color: CX.ink.opacity(0.12), radius: 10, y: 6)
+        .shadow(color: CX.inkFixed.opacity(0.12), radius: 10, y: 6)
         .rotationEffect(.degrees(CXTone.tilt(i)))
         .opacity(allSolved ? 0.92 : 1)
         .padding(.vertical, 2)
@@ -376,8 +376,8 @@ struct LeaguesView: View {
 
                 Button { solveCase() } label: {
                     HStack(spacing: 10) {
-                        Text("Solve a Case").font(CX.heading(18)).foregroundStyle(.white)
-                        Image(systemName: "arrow.right").foregroundStyle(.white)
+                        Text("Solve a Case").font(CX.heading(18)).foregroundStyle(CX.onCta)
+                        Image(systemName: "arrow.right").foregroundStyle(CX.onCta)
                     }.frame(maxWidth: .infinity).padding(.vertical, 4)
                 }
                 .buttonStyle(PushButtonStyle(face: CX.orange, lip: CX.orangeDark))
@@ -678,7 +678,7 @@ struct MeView: View {
                         roadToNextLevel.padding(.top, 30)
                         NavigationLink { InsightsView() } label: { InsightsButton() }
                             .buttonStyle(PressStyle())
-                            .padding(.top, 26)
+                            .padding(.top, 50)   // room for Dr. Vix rising above the bar
                         settingsList.padding(.top, 30)
                         Text(CX.versionLabel).font(CX.label(12)).foregroundStyle(CX.navySoft)
                             .frame(maxWidth: .infinity).padding(.top, 22)
@@ -734,7 +734,12 @@ struct MeView: View {
         .alert("Delete Account", isPresented: Binding(get: { deleteError != nil }, set: { if !$0 { deleteError = nil } })) {
             Button("OK") {}
         } message: { Text(deleteError ?? "") }
-        .sheet(isPresented: $showSignIn) { EmailSignInSheet().trackScreen("Email Sign-in") }
+        .sheet(isPresented: $showSignIn) {
+            // Same "Welcome back" page as onboarding: Apple, Google or email.
+            AppBackground { OnbSignInScreen(onDone: { showSignIn = false }, showStartHere: false) }
+                .presentationDragIndicator(.visible)
+                .trackScreen("Sign-in")
+        }
         .sheet(isPresented: $showPro) { GoProSheet() }
         .overlay {
             if deleting {
@@ -751,7 +756,7 @@ struct MeView: View {
     /// Big serif "Profile" title with an outlined Edit pill (edits the name).
     private var titleRow: some View {
         HStack(alignment: .center) {
-            Text("Profile").font(CX.serif(44, .bold)).foregroundStyle(CX.ink)
+            Text("Profile").font(CX.fraunces(44, .bold)).foregroundStyle(CX.ink)
             Spacer()
             Button(action: editName) {
                 Text("Edit").font(CX.heading(16)).foregroundStyle(CX.ink)
@@ -768,16 +773,16 @@ struct MeView: View {
         HStack(spacing: 18) {
             // Avatar: the first letter of the name, uppercase, in a dark circle.
             Text(initial)
-                .font(CX.serif(46, .bold)).foregroundStyle(CX.cream)
+                .font(CX.fraunces(46, .medium)).foregroundStyle(CX.cream)
                 .frame(width: 88, height: 88)
-                .background(Circle().fill(CX.ink))
+                .background(Circle().fill(CX.inkFill))
                 .overlay(alignment: .bottomTrailing) {
                     Circle().fill(CX.mustard).frame(width: 24, height: 24)
-                        .overlay(Circle().stroke(CX.cream, lineWidth: 3))
+                        .overlay(Circle().stroke(CX.bgTop, lineWidth: 3))
                         .offset(x: 2, y: 2)
                 }
             VStack(alignment: .leading, spacing: 6) {
-                Text(app.displayName).font(CX.serif(32, .bold)).foregroundStyle(CX.ink)
+                Text(app.displayName).font(CX.fraunces(32, .semibold)).foregroundStyle(CX.ink)
                     .lineLimit(1).minimumScaleFactor(0.6)
                 Text(identityLine).font(CX.body(14)).foregroundStyle(CX.muted)
                     .lineLimit(1).minimumScaleFactor(0.8)
@@ -810,11 +815,13 @@ struct MeView: View {
     private var levelCard: some View {
         let inBand = (app.level - 1) % 10 + 1          // 1…10 within the current rank
         let next = app.skillProgress.next
-        return VStack(alignment: .leading, spacing: 14) {
-            Text("LEVEL").cxKicker(.white.opacity(0.85), size: 12)
-            HStack(alignment: .lastTextBaseline, spacing: 10) {
-                Text("\(app.level)").font(CX.serif(64, .bold)).foregroundStyle(CX.cream)
-                Text(app.skill.name).font(CX.heading(20)).foregroundStyle(CX.cream)
+        return VStack(alignment: .leading, spacing: 12) {
+            // One compact row: "LEVEL 1" on the left, the rank pushed up beside it.
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text("LEVEL").cxKicker(.white.opacity(0.85), size: 12)
+                Text("\(app.level)").font(CX.serif(40, .bold)).foregroundStyle(CX.cream)
+                Spacer(minLength: 8)
+                Text(app.skill.name).font(CX.heading(18)).foregroundStyle(CX.cream)
                     .lineLimit(1).minimumScaleFactor(0.7)
             }
             HStack(spacing: 6) {
@@ -828,10 +835,10 @@ struct MeView: View {
             }
             Text(next.map { "Ten levels in each rank. Keep solving cases to reach \($0.name)." }
                  ?? "You've reached the top rank. Keep the score climbing.")
-                .font(CX.body(14)).foregroundStyle(CX.cream.opacity(0.9))
+                .font(CX.body(13)).foregroundStyle(CX.cream.opacity(0.9))
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.horizontal, 22).padding(.vertical, 22)
+        .padding(.horizontal, 22).padding(.top, 14).padding(.bottom, 18)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 30, style: .continuous).fill(CX.tomato))
         .rotationEffect(.degrees(-1))
@@ -883,17 +890,23 @@ struct MeView: View {
             }
             Button { showPro = true } label: {
                 rowBody("Plan") {
-                    Text(app.isPro ? "Pro" : "Free").font(CX.label(14)).foregroundStyle(app.isPro ? .white : CX.ink)
+                    Text(app.isPro ? "Pro" : "Free").font(CX.label(14)).foregroundStyle(app.isPro ? CX.onCta : CX.ink)
                         .padding(.horizontal, 14).padding(.vertical, 6)
-                        .background(Capsule().fill(app.isPro ? CX.ink : .clear))
+                        .background(Capsule().fill(app.isPro ? CX.cta : .clear))
                         .overlay(Capsule().stroke(CX.ink, lineWidth: 2))
                 }
             }.buttonStyle(PressStyle())
+            rowBody("Dark mode") { ThemeToggle() }
+            ReminderRows()
             row("Terms of use") { openURL(CX.termsURL) }
             row("Privacy Policy") { openURL(CX.privacyURL) }
             row("FAQs") { infoPage = .faqs }
             row("Contact us") { infoPage = .support }
             row("Give feedback") { openURL(CX.feedbackURL) }
+            row("Rate Curion") { openURL(CX.rateURL) }
+            if !SupabaseService.shared.isSignedIn {
+                row("Log in", tint: CX.tomato, last: true) { showSignIn = true }
+            }
             if SupabaseService.shared.isSignedIn {
                 row("Log out", tint: CX.tomato, chevron: false) { confirmLogout = true }
                 row("Delete account", tint: CX.tomato, chevron: false, last: true) { confirmDelete = true }
@@ -927,7 +940,7 @@ struct MeView: View {
         }
         .padding(.vertical, 19)
         .contentShape(Rectangle())
-        .overlay(alignment: .bottom) { if !last { Rectangle().fill(CX.hairline).frame(height: 1) } }
+        .overlay(alignment: .bottom) { if !last { Rectangle().fill(CX.divider).frame(height: 1) } }
     }
 
     private func saveName() {
