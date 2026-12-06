@@ -196,7 +196,11 @@ struct SimEncounterView: View {
 
     private var header: some View {
         HStack {
-            Button { store.endEncounter(); dismiss() } label: {
+            // While typing, ✕ only closes the keyboard and returns to the case
+            // screen (so a stray tap never ends the case); ✕ there closes the case.
+            Button {
+                if typing { typing = false } else { store.endEncounter(); dismiss() }
+            } label: {
                 Image(systemName: "xmark").font(.system(size: 14, weight: .semibold)).foregroundStyle(CX.ink)
                     .frame(width: 36, height: 36)
                     .background(Sim.glass, in: Circle())
@@ -386,12 +390,7 @@ struct SimEncounterView: View {
                     .lineLimit(1...4)
                     .focused($typing)
                     .onSubmit(send)
-                    .toolbar {
-                        ToolbarItemGroup(placement: .keyboard) {
-                            Spacer()
-                            Button("Done") { typing = false }.foregroundStyle(CX.ink)
-                        }
-                    }
+                    // No keyboard "Done" bar: the ✕ (top-left) closes the keyboard.
                 Button(action: send) {
                     let empty = draft.trimmingCharacters(in: .whitespaces).isEmpty || store.busy
                     Image(systemName: "arrow.up").font(.system(size: 17, weight: .bold))

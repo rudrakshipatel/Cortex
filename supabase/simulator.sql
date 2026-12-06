@@ -181,12 +181,12 @@ begin
   if v_intro is null then raise exception 'case_not_found'; end if;
 
   -- Server-side one-free-case enforcement (old / tampered clients can't bypass):
-  -- a non-Pro user may play the ONE free case only until they've COMPLETED it once.
+  -- a non-Pro user may OPEN the ONE free case only once (any earlier encounter uses it up).
   -- Pro users are unrestricted; non-free cases are unchanged here.
   if v_is_free and not public.is_pro(auth.uid()) then
     if exists (
       select 1 from public.simulator_encounters e
-      where e.user_id = auth.uid() and e.case_id = p_case and e.status = 'completed'
+      where e.user_id = auth.uid() and e.case_id = p_case
     ) then
       raise exception 'free_case_used';
     end if;

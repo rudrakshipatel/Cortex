@@ -127,6 +127,8 @@ struct SimulatorView: View {
         if ProcessInfo.processInfo.environment["CX_NO_RESUME"] != nil { return }
         #endif
         resumeChecked = true
+        // Free players can't resume: their one free case was used up when it opened.
+        if !app.isPro { app.clearSimInProgress(); return }
         // The user already dismissed this exact encounter — never ask again.
         if UserDefaults.standard.string(forKey: Self.resumeDismissedKey) == p.encounterId {
             app.clearSimInProgress(); return
@@ -482,7 +484,7 @@ private struct SimCaseDetail: View {
     ///   re-checks in sim_start_encounter); until then, the 30-a-week limit.
     private func startCase() {
         if !app.isPro {
-            // The one free case is playable only until it's been completed once;
+            // The one free case is playable once: opening it uses it up, and
             // after that it re-locks like every other case.
             guard caseItem.isFree, !app.freeSimCaseUsed else { showPro = true; return }
             beginAndTrack()
@@ -504,6 +506,13 @@ private struct SimCaseDetail: View {
     private func beginAndTrack() {
         Task {
             await store.start(caseItem)
+            // Free players get ONE free case, ONE time: it's used up the moment the
+            // encounter opens (even if they leave a second later). No resume either.
+            if !app.isPro, store.encounterId != nil {
+                app.markFreeSimCaseUsed()
+                dismiss()
+                return
+            }
             if let eid = store.encounterId {
                 app.setSimInProgress(encounterId: eid, caseId: caseItem.id,
                                      title: caseItem.title, phase: store.phase.rawValue)

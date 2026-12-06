@@ -378,12 +378,12 @@ begin
     from public.simulator_cases where id = p_case and is_published;
   if v_intro is null then raise exception 'case_not_found'; end if;
 
-  -- One-free-case enforcement: a non-Pro user may play the free case only until
-  -- they've COMPLETED it once.
+  -- One-free-case enforcement: a non-Pro user may OPEN the free case only once —
+  -- any earlier encounter (finished or not) uses it up.
   if v_is_free and not public.is_pro(auth.uid()) then
     if exists (
       select 1 from public.simulator_encounters e
-      where e.user_id = auth.uid() and e.case_id = p_case and e.status = 'completed'
+      where e.user_id = auth.uid() and e.case_id = p_case
     ) then
       raise exception 'free_case_used';
     end if;

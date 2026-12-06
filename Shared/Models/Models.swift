@@ -844,8 +844,8 @@ final class AppState: ObservableObject {
     /// Drop the saved case — on completion (debrief) or when the player discards it.
     func clearSimInProgress() { inProgressSim = nil }
 
-    /// Record that the (free) player has solved their one free simulator case.
-    /// After this the free case is Pro-locked like every other simulator case.
+    /// Record that the (free) player has used their one free simulator case —
+    /// set the moment the case OPENS (not when it's finished). After this the free case is Pro-locked like every other simulator case.
     /// No-op for Pro players and if already set.
     func markFreeSimCaseUsed() {
         guard !isPro, !freeSimCaseUsed else { return }
@@ -854,7 +854,7 @@ final class AppState: ObservableObject {
 
     /// Whether this player can play the given simulator case right now.
     /// • Pro → every case is unlocked.
-    /// • Free → ONLY the one designated free case, and ONLY until they've completed
+    /// • Free → ONLY the one designated free case, and ONLY until they've opened
     ///   it once. After that the free case re-locks and the whole catalogue is
     ///   Pro-locked until they subscribe.
     func isSimCaseUnlocked(isFree: Bool) -> Bool {
