@@ -233,6 +233,9 @@ struct DebugRouter: View {
                            demoExposure: parts.contains("exposure"),
                            demoGoal: parts.dropFirst().compactMap { OnbGoal(rawValue: String($0)) }.first)
         case "insights_demo": NavigationStack { InsightsView(demo: .demo) }
+        case "end_home":       CoachCompletionPreview()
+        case "end_sim":        SimWalkthroughCompletionPreview()
+        case "credits_sheet":  MainTabView().sheet(isPresented: .constant(true)) { CreditsSheet() }
         case "demo_encounter": SimEncounterView(store: MarketingDemo.store())
         case "demo_chart":     SimEncounterView(store: MarketingDemo.store(), demoSheet: "chart")
         case "demo_act":       SimEncounterView(store: MarketingDemo.store(), demoSheet: "act")

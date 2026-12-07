@@ -27,9 +27,9 @@ struct CreditPack: Identifiable {
     var product: StoreProduct?
 
     static let all: [CreditPack] = [
-        CreditPack(id: "com.docriddles.cortex.credits500",  credits: 500,  fallbackPrice: "$10"),
-        CreditPack(id: "com.docriddles.cortex.credits1000", credits: 1000, fallbackPrice: "$20"),
-        CreditPack(id: "com.docriddles.cortex.credits2000", credits: 2000, fallbackPrice: "$35"),
+        CreditPack(id: "com.docriddles.cortex.credits500",  credits: 500,  fallbackPrice: "$9.99"),
+        CreditPack(id: "com.docriddles.cortex.credits1000", credits: 1000, fallbackPrice: "$19.99"),
+        CreditPack(id: "com.docriddles.cortex.credits2000", credits: 2000, fallbackPrice: "$34.99"),
     ]
 }
 

@@ -259,7 +259,11 @@ struct CreditsSheet: View {
     /// Paper pill rows; the best-value pack gets an ink edge and a mustard badge.
     private func packRow(_ pack: CreditPack) -> some View {
         let buying = store.purchasingID == pack.id
-        let available = pack.product != nil
+        var available = pack.product != nil
+        #if DEBUG
+        // Screenshot aid: with a faked balance, show every pack as buyable.
+        if ProcessInfo.processInfo.environment["CX_FAKE_CREDITS"] != nil { available = true }
+        #endif
         let best = pack.credits == 2000
         return Button { Task { await buy(pack) } } label: {
             HStack(spacing: 12) {

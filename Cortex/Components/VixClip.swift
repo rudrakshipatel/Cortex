@@ -108,3 +108,38 @@ struct DoctorTyping: View {
         .accessibilityHidden(true)
     }
 }
+
+/// One of the full-body 1024×1536 doctor clips (`Doctor_XRay`, `Doctor_Thinking`,
+/// …), transparent and UNCLIPPED so it can stand on a panel and spill over its
+/// edges (end-of-tour cards). Pass the height; width follows the 2:3 artboard.
+struct DoctorFigure: View {
+    var height: CGFloat
+    private let fileName: String
+    @StateObject private var vm: RiveViewModel
+
+    static let aspect: CGFloat = 1024.0 / 1536.0
+
+    init(_ fileName: String, height: CGFloat) {
+        self.fileName = fileName
+        self.height = height
+        _vm = StateObject(wrappedValue: {
+            let model = RiveViewModel(fileName: fileName)
+            model.fit = .contain
+            model.alignment = .bottomCenter
+            return model
+        }())
+    }
+
+    var body: some View {
+        Group {
+            if Bundle.main.url(forResource: fileName, withExtension: "riv") != nil {
+                vm.view()
+            } else {
+                Image("vix-standing").resizable().scaledToFit()
+            }
+        }
+        .frame(width: height * Self.aspect, height: height)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}

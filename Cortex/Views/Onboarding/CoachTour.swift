@@ -455,25 +455,123 @@ private struct HeightReader: View {
 
 // MARK: - Completion card
 
+/// "Your casebook": a manila folder opens and three patient files fan out of it
+/// while Dr. Vix stands beside them thinking (Doctor_Thinking.riv). Then three
+/// step tiles (Talk / Examine / Diagnose) and the CTA.
 private struct CoachCompletionCard: View {
     var onDone: () -> Void
+    @State private var shown = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private let files: [(img: String, specialty: String, complaint: String, angle: Double, y: CGFloat)] = [
+        ("sim-woman", "CARDIOLOGY", "Chest tightness", -8, 10),
+        ("sim-man", "NEUROLOGY", "Sudden headache", 3, 62),
+        ("sim-woman-mid", "RESPIRATORY", "Short of breath", -3, 114),
+    ]
+    private let steps: [(k: String, v: String, c: Color)] = [
+        ("STEP 1", "Talk", CX.tomato), ("STEP 2", "Examine", CX.blue), ("STEP 3", "Diagnose", CX.olive),
+    ]
+    private static let folderBack = Color(hex: 0xE8C27A)
+    private static let folderFront = Color(hex: 0xF0CF8E)
+    private static let fileFill = Color.dyn(0xFFFFFF, 0x2B1D35)
+    private static let panel = Color.dyn(0xDCE8F2, 0x22324A)
+
     var body: some View {
-        VStack(spacing: 16) {
-            VixClip(anim: .confetti, size: 120, fallback: .cheer)
+        VStack(alignment: .leading, spacing: 0) {
+            casebook
             Text("You're all set!").font(CX.title(26)).foregroundStyle(CX.navy)
-            Text("You're ready to explore Curion. Start solving cases, build your score and keep growing as a clinician.")
-                .font(CX.body(15)).foregroundStyle(CX.navySoft)
-                .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 14)
+            Text("Your casebook is open. Pick a patient, solve the case and build your score.")
+                .font(CX.body(14)).foregroundStyle(CX.navySoft)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 6)
+            HStack(spacing: 8) {
+                ForEach(Array(steps.enumerated()), id: \.offset) { i, s in
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(s.k).font(.system(size: 9, weight: .heavy)).tracking(1.1).opacity(0.8)
+                        Text(s.v).font(CX.serif(18, .bold)).lineLimit(1).minimumScaleFactor(0.8)
+                    }
+                    .foregroundStyle(CX.cream)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 10).padding(.vertical, 8)
+                    .background(s.c, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .opacity(shown ? 1 : 0).offset(y: shown ? 0 : 14)
+                    .animation(.easeOut(duration: 0.35).delay(1.2 + Double(i) * 0.15), value: shown)
+                }
+            }
+            .padding(.top, 12)
             Button(action: onDone) {
                 Text("Let's get started").font(CX.heading(18)).foregroundStyle(CX.onCta)
                     .frame(maxWidth: .infinity).padding(.vertical, 14)
                     .background(CX.cta, in: Capsule())
             }
-            .padding(.top, 4)
+            .padding(.top, 14)
         }
-        .padding(22)
-        .background(CX.card, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .padding(16)
+        .padding(.bottom, 2)
+        .background(CX.card, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous).stroke(CX.tileEdge, lineWidth: 1))
         .shadow(color: CX.inkFixed.opacity(0.2), radius: 24, y: 10)
+        .scaleEffect(shown ? 1 : 0.8).opacity(shown ? 1 : 0)
+        .animation(.spring(response: 0.45, dampingFraction: 0.72), value: shown)
+        // Dr. Vix rises above the card's top edge, so leave room for him.
+        .padding(.top, 52)
+        .onAppear {
+            if reduceMotion { var t = Transaction(); t.disablesAnimations = true; withTransaction(t) { shown = true } }
+            else { shown = true }
+        }
+    }
+
+    /// Folder back + tab, three fanned patient files, folder front pocket, and
+    /// Dr. Vix (thinking) on the right.
+    private var casebook: some View {
+        ZStack(alignment: .topLeading) {
+            RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Self.folderBack)
+                .frame(width: 196, height: 180).offset(x: 12, y: 48)
+            UnevenRoundedRectangle(topLeadingRadius: 8, topTrailingRadius: 8)
+                .fill(Self.folderBack)
+                .frame(width: 80, height: 24)
+                .offset(x: 12, y: 32)
+            ForEach(Array(files.enumerated()), id: \.offset) { i, f in
+                HStack(spacing: 8) {
+                    Image(f.img).resizable().scaledToFill()
+                        .frame(width: 40, height: 40)
+                        .background(CX.sand).clipShape(Circle())
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(f.specialty).font(.system(size: 9, weight: .heavy)).tracking(1.0).foregroundStyle(CX.tomato)
+                        Text(f.complaint).font(CX.serif(15)).foregroundStyle(CX.ink)
+                            .lineLimit(1).minimumScaleFactor(0.7)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(7)
+                .frame(width: 172)
+                .background(Self.fileFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .shadow(color: CX.inkFixed.opacity(0.15), radius: 7, y: 6)
+                .rotationEffect(.degrees(f.angle))
+                .offset(x: 22, y: f.y + 8 + (shown ? 0 : 60))
+                .opacity(shown ? 1 : 0)
+                .animation(.spring(response: 0.5, dampingFraction: 0.75).delay(0.5 + Double(i) * 0.25), value: shown)
+            }
+            UnevenRoundedRectangle(topLeadingRadius: 6, bottomLeadingRadius: 14, bottomTrailingRadius: 14, topTrailingRadius: 6)
+                .fill(Self.folderFront)
+                .frame(width: 196, height: 64)
+                .overlay {
+                    Text("MY CASEBOOK").font(.system(size: 11, weight: .heavy)).tracking(2)
+                        .foregroundStyle(Color(hex: 0x9A6A14).opacity(0.75))
+                }
+                .shadow(color: .black.opacity(0.08), radius: 5, y: -4)
+                .offset(x: 12, y: 174)
+        }
+        .frame(maxWidth: .infinity, minHeight: 244, maxHeight: 244, alignment: .topLeading)
+        // Same pale-blue panel as the simulator card's "Your toolkit" header.
+        .background(Self.panel, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        // Dr. Vix is NOT clipped: he stands on the panel and his head rises over
+        // the card's top edge, matching the simulator end card.
+        .overlay(alignment: .bottomTrailing) {
+            DoctorFigure("Doctor_Thinking", height: 296)
+                .offset(x: 34, y: -2)
+        }
     }
 }
 
@@ -547,3 +645,18 @@ struct CortexTabBar: View {
         .padding(.bottom, 2)
     }
 }
+
+#if DEBUG
+/// CX_SCREEN=end_home — the tour's completion card on its dimmed backdrop.
+struct CoachCompletionPreview: View {
+    var body: some View {
+        ZStack {
+            MainTabView()
+            Color.black.opacity(0.62).ignoresSafeArea()
+            CoachCompletionCard {}
+                .frame(maxWidth: 360).frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(.horizontal, 24)
+        }
+    }
+}
+#endif

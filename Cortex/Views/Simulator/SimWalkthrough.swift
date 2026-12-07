@@ -450,25 +450,147 @@ private struct HeightReader: View {
 
 // MARK: - Completion card
 
+/// "Your toolkit": Dr. Vix holding an X-ray (Doctor_XRay.riv) steps out over
+/// the top of a pale-blue panel, beside the title. Below, a replica of the
+/// encounter tool bar where a gold ring hops Ask → Chart → Perform → Dr. Vix on
+/// a loop; the active tool fills with its colour and a tip card above explains it.
 private struct SimWalkthroughCompletionCard: View {
     var onDone: () -> Void
+    @State private var shown = false
+    @State private var active = 0
+    @Namespace private var ringNS
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private struct Tool { let name, tip, icon: String; let color, kicker: Color }
+    private let tools: [Tool] = [
+        Tool(name: "Ask", tip: "Speak or type your questions", icon: "mic.fill", color: CX.tomato, kicker: CX.tomato),
+        Tool(name: "Chart", tip: "Review findings and results", icon: "doc.text", color: CX.blue, kicker: Color.dyn(0x33719F, 0x8DB8DA)),
+        Tool(name: "Perform", tip: "Examine, investigate, treat", icon: "stethoscope", color: CX.olive, kicker: Color.dyn(0x667A2E, 0xA9BD6B)),
+        Tool(name: "Dr. Vix", tip: "A nudge when you're stuck", icon: "lightbulb", color: CX.mustard, kicker: Color.dyn(0x9A6A14, 0xE3A23E)),
+    ]
+    private static let panel = Color.dyn(0xDCE8F2, 0x22324A)
+    private static let tipFill = Color.dyn(0xFFFFFF, 0x24172D)
+
     var body: some View {
-        VStack(spacing: 16) {
-            VixClip(anim: .confetti, size: 120, fallback: .cheer)
-            Text("You're ready to take the lead!").font(CX.title(24)).foregroundStyle(CX.navy)
-                .multilineTextAlignment(.center)
-            Text("You now know the essentials of a clinical encounter. Start asking questions, examine your patient, investigate and make your clinical decisions.")
-                .font(CX.body(15)).foregroundStyle(CX.navySoft)
-                .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+        VStack(spacing: 0) {
+            header
+            tipCard.padding(.top, 14)
+            dock.padding(.top, 24)
+            Text("Tap any tool, any time during the case.")
+                .font(CX.body(13)).foregroundStyle(CX.navySoft)
+                .padding(.top, 8)
             Button(action: onDone) {
                 Text("Start Consultation").font(CX.heading(18)).foregroundStyle(CX.onCta)
                     .frame(maxWidth: .infinity).padding(.vertical, 14)
                     .background(CX.cta, in: Capsule())
             }
-            .padding(.top, 4)
+            .padding(.top, 14)
         }
-        .padding(22)
-        .background(CX.card, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .padding(16)
+        .padding(.bottom, 2)
+        .background(CX.card, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous).stroke(CX.tileEdge, lineWidth: 1))
         .shadow(color: CX.inkFixed.opacity(0.2), radius: 24, y: 10)
+        .scaleEffect(shown ? 1 : 0.8).opacity(shown ? 1 : 0)
+        .animation(.spring(response: 0.45, dampingFraction: 0.72), value: shown)
+        // Dr. Vix rises above the card's top edge, so leave room for him.
+        .padding(.top, 52)
+        .onAppear {
+            if reduceMotion { var t = Transaction(); t.disablesAnimations = true; withTransaction(t) { shown = true } }
+            else { shown = true }
+        }
+        .task {
+            guard !reduceMotion else { return }
+            try? await Task.sleep(for: .seconds(2))
+            while !Task.isCancelled {
+                withAnimation(.spring(response: 0.42, dampingFraction: 0.8)) { active = (active + 1) % tools.count }
+                try? await Task.sleep(for: .seconds(2))
+            }
+        }
+    }
+
+    /// Pale-blue panel; the title sits above Dr. Vix in z-order, and Dr. Vix is
+    /// NOT clipped: his head and X-ray rise over the top, his shoes stay inside.
+    private var header: some View {
+        RoundedRectangle(cornerRadius: 20, style: .continuous)
+            .fill(Self.panel)
+            .frame(height: 206)
+            .overlay(alignment: .bottomTrailing) {
+                DoctorFigure("Doctor_XRay", height: 258)
+                    .offset(x: 30, y: -2)
+            }
+            .overlay(alignment: .topLeading) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("YOUR TOOLKIT").font(.system(size: 10, weight: .heavy)).tracking(1.4)
+                        .foregroundStyle(Color.dyn(0x33719F, 0x8DB8DA))
+                    Text("You're ready\nto take\nthe lead!")
+                        .font(CX.title(24)).foregroundStyle(CX.navy)
+                        .lineSpacing(-2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.leading, 16).padding(.top, 22)
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.isHeader)
+            }
+    }
+
+    private var tipCard: some View {
+        let t = tools[active]
+        return VStack(alignment: .leading, spacing: 3) {
+            Text(t.name.uppercased()).font(.system(size: 10, weight: .heavy)).tracking(1.4).foregroundStyle(t.kicker)
+            Text(t.tip).font(.system(size: 14, weight: .semibold)).foregroundStyle(CX.ink)
+        }
+        .id(active)
+        .transition(.opacity)
+        .frame(maxWidth: .infinity, minHeight: 62, alignment: .leading)
+        .padding(.horizontal, 14)
+        .background(Self.tipFill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .shadow(color: CX.inkFixed.opacity(0.08), radius: 7, y: 4)
+    }
+
+    private var dock: some View {
+        HStack(spacing: 0) {
+            ForEach(Array(tools.enumerated()), id: \.offset) { i, t in
+                VStack(spacing: 5) {
+                    ZStack {
+                        Circle().fill(i == active ? t.color : Color.white.opacity(0.1))
+                        Image(systemName: t.icon).font(.system(size: 17, weight: .semibold)).foregroundStyle(CX.cream)
+                    }
+                    .frame(width: 40, height: 40)
+                    .background {
+                        if i == active {
+                            Circle().stroke(CX.mustard, lineWidth: 3)
+                                .frame(width: 48, height: 48)
+                                .overlay(alignment: .top) {
+                                    Capsule().fill(CX.mustard).frame(width: 3, height: 29).offset(y: -29)
+                                }
+                                .matchedGeometryEffect(id: "ring", in: ringNS)
+                        }
+                    }
+                    Text(t.name).font(.system(size: 10.5, weight: .semibold)).foregroundStyle(CX.cream.opacity(0.85))
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.top, 9).padding(.bottom, 8)
+            }
+        }
+        .background(CX.inkFill, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(CX.tileEdge, lineWidth: 1))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Your tools: Ask, Chart, Perform and Dr. Vix")
     }
 }
+
+#if DEBUG
+/// CX_SCREEN=end_sim — the walkthrough's completion card over a demo encounter.
+struct SimWalkthroughCompletionPreview: View {
+    var body: some View {
+        ZStack {
+            SimEncounterView(store: MarketingDemo.store())
+            Color.black.opacity(0.64).ignoresSafeArea()
+            SimWalkthroughCompletionCard {}
+                .frame(maxWidth: 360).frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(.horizontal, 24)
+        }
+    }
+}
+#endif
