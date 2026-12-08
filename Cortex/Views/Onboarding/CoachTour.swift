@@ -604,6 +604,7 @@ struct CortexTabBar: View {
                 let on = selection == i
                 Button {
                     if enabled {
+                        if selection != i { Feedback.play(.tabChanged) }
                         withAnimation(.spring(response: 0.38, dampingFraction: 0.78)) { selection = i }
                     }
                 } label: {

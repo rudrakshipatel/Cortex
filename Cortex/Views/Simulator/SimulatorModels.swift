@@ -39,6 +39,11 @@ struct SimCase: Identifiable {
     // From `intro`:
     let patientName: String
     let patientAge: Int
+    /// Optional age in months for infants/toddlers (`intro.patient.age_months`);
+    /// `patientAge` stays in whole years so age-band logic keeps working.
+    let patientAgeMonths: Int?
+    /// Optional age in days for newborns (`intro.patient.age_days`).
+    let patientAgeDays: Int?
     let patientSex: String
     let avatar: String
     let chiefComplaint: String
@@ -61,6 +66,8 @@ struct SimCase: Identifiable {
         let p = intro["patient"] as? [String: Any] ?? [:]
         patientName = p["name"] as? String ?? "Patient"
         patientAge = p["age"] as? Int ?? 0
+        patientAgeMonths = p["age_months"] as? Int
+        patientAgeDays = p["age_days"] as? Int
         patientSex = (p["sex"] as? String ?? "").capitalized
         avatar = p["avatar"] as? String ?? "case-img-1"
         chiefComplaint = intro["chief_complaint"] as? String ?? ""
@@ -77,6 +84,8 @@ struct SimCase: Identifiable {
         let p = intro["patient"] as? [String: Any] ?? [:]
         patientName = p["name"] as? String ?? "Patient"
         patientAge = p["age"] as? Int ?? 0
+        patientAgeMonths = p["age_months"] as? Int
+        patientAgeDays = p["age_days"] as? Int
         patientSex = (p["sex"] as? String ?? "").capitalized
         avatar = p["avatar"] as? String ?? "case-img-1"
         chiefComplaint = intro["chief_complaint"] as? String ?? ""
@@ -84,6 +93,14 @@ struct SimCase: Identifiable {
         menus = SimMenus(intro["menus"] as? [String: Any] ?? [:])
         guidelines = SimCase.parseGuidelines(intro)
         authoredSpecialty = SimCase.parseSpecialty(intro)
+    }
+
+    /// Age as shown to the player: "3 days" / "16 months" when the case gives
+    /// days or months, else whole years.
+    var patientAgeText: String {
+        if let d = patientAgeDays, d > 0 { return d == 1 ? "1 day" : "\(d) days" }
+        if let m = patientAgeMonths, m > 0 { return m == 1 ? "1 month" : "\(m) months" }
+        return "\(patientAge)"
     }
 
     static func parseSpecialty(_ intro: [String: Any]) -> String? {

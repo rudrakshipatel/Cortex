@@ -38,12 +38,27 @@ struct CXButton: View {
 /// The Curion call-to-action: a full-width solid pill. Pressing gives a quick
 /// springy squash plus a settling shadow. (`lip`/`depth`/`corner` are kept for
 /// call-site compatibility.) A legacy orange face renders as solid ink.
-struct PushButtonStyle: ButtonStyle {
+struct PushButtonStyle: PrimitiveButtonStyle {
     var face: Color
     var lip: Color
     var depth: CGFloat = 5
     var corner: CGFloat = 16
     var outlined = false
+
+    /// Fires `.buttonTapped` exactly once per real activation (not on a press
+    /// that turns into a scroll), then runs the button's action.
+    func makeBody(configuration: Configuration) -> some View {
+        Button(role: configuration.role) {
+            Feedback.play(.buttonTapped)
+            configuration.trigger()
+        } label: { configuration.label }
+        .buttonStyle(PushVisual(face: face, outlined: outlined))
+    }
+}
+
+private struct PushVisual: ButtonStyle {
+    var face: Color
+    var outlined: Bool
 
     func makeBody(configuration: Configuration) -> some View {
         let pressed = configuration.isPressed
@@ -61,7 +76,17 @@ struct PushButtonStyle: ButtonStyle {
 }
 
 /// Bouncy scale-down used for cards and secondary buttons.
-struct PressStyle: ButtonStyle {
+struct PressStyle: PrimitiveButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Button(role: configuration.role) {
+            Feedback.play(.buttonTapped)
+            configuration.trigger()
+        } label: { configuration.label }
+        .buttonStyle(PressVisual())
+    }
+}
+
+private struct PressVisual: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .scaleEffect(configuration.isPressed ? 0.96 : 1)

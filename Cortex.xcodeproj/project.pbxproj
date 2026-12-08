@@ -10,17 +10,45 @@
 		100000000000000000000C03 /* RevenueCat in Frameworks */ = {isa = PBXBuildFile; productRef = 100000000000000000000C02 /* RevenueCat */; };
 		100000000000000000000D03 /* RiveRuntime in Frameworks */ = {isa = PBXBuildFile; productRef = 100000000000000000000D02 /* RiveRuntime */; };
 		100000000000000000000E03 /* PostHog in Frameworks */ = {isa = PBXBuildFile; productRef = 100000000000000000000E02 /* PostHog */; };
+		200000000000000000000F0B /* CurionWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 200000000000000000000F03 /* CurionWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		200000000000000000000F0D /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 100000000000000000000A0 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 200000000000000000000F04;
+			remoteInfo = CurionWidgets;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		200000000000000000000F0C /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				200000000000000000000F0B /* CurionWidgets.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		100000000000000000000A4 /* Cortex.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Cortex.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		100000000000000000000B04 /* CortexAdmin.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = CortexAdmin.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		200000000000000000000F03 /* CurionWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = CurionWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
 		100000000000000000000A5 /* Cortex */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = Cortex; sourceTree = "<group>"; };
 		100000000000000000000B05 /* Shared */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = Shared; sourceTree = "<group>"; };
 		100000000000000000000B06 /* CortexAdmin */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = CortexAdmin; sourceTree = "<group>"; };
+		200000000000000000000F01 /* CurionShared */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = CurionShared; sourceTree = "<group>"; };
+		200000000000000000000F02 /* CurionWidgets */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = CurionWidgets; sourceTree = "<group>"; };
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -41,6 +69,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		200000000000000000000F06 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -50,6 +85,8 @@
 				100000000000000000000B05 /* Shared */,
 				100000000000000000000A5 /* Cortex */,
 				100000000000000000000B06 /* CortexAdmin */,
+				200000000000000000000F01 /* CurionShared */,
+				200000000000000000000F02 /* CurionWidgets */,
 				100000000000000000000A2 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -59,6 +96,7 @@
 			children = (
 				100000000000000000000A4 /* Cortex.app */,
 				100000000000000000000B04 /* CortexAdmin.app */,
+				200000000000000000000F03 /* CurionWidgets.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -73,14 +111,17 @@
 				100000000000000000000A6 /* Sources */,
 				100000000000000000000A7 /* Frameworks */,
 				100000000000000000000A8 /* Resources */,
+				200000000000000000000F0C /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				200000000000000000000F0E /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				100000000000000000000A5 /* Cortex */,
 				100000000000000000000B05 /* Shared */,
+				200000000000000000000F01 /* CurionShared */,
 			);
 			name = Cortex;
 			packageProductDependencies = (
@@ -113,6 +154,27 @@
 			productReference = 100000000000000000000B04 /* CortexAdmin.app */;
 			productType = "com.apple.product-type.application";
 		};
+		200000000000000000000F04 /* CurionWidgets */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 200000000000000000000F08 /* Build configuration list for PBXNativeTarget "CurionWidgets" */;
+			buildPhases = (
+				200000000000000000000F05 /* Sources */,
+				200000000000000000000F06 /* Frameworks */,
+				200000000000000000000F07 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				200000000000000000000F01 /* CurionShared */,
+				200000000000000000000F02 /* CurionWidgets */,
+			);
+			name = CurionWidgets;
+			productName = CurionWidgets;
+			productReference = 200000000000000000000F03 /* CurionWidgets.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -127,6 +189,9 @@
 						CreatedOnToolsVersion = 26.5;
 					};
 					100000000000000000000B03 = {
+						CreatedOnToolsVersion = 26.5;
+					};
+					200000000000000000000F04 = {
 						CreatedOnToolsVersion = 26.5;
 					};
 				};
@@ -152,6 +217,7 @@
 			targets = (
 				100000000000000000000A3 /* Cortex */,
 				100000000000000000000B03 /* CortexAdmin */,
+				200000000000000000000F04 /* CurionWidgets */,
 			);
 		};
 /* End PBXProject section */
@@ -165,6 +231,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		100000000000000000000B09 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		200000000000000000000F07 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -188,7 +261,22 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		200000000000000000000F05 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		200000000000000000000F0E /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 200000000000000000000F04 /* CurionWidgets */;
+			targetProxy = 200000000000000000000F0D /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		100000000000000000000AB /* Debug */ = {
@@ -244,6 +332,7 @@
 				DEVELOPMENT_TEAM = V45665P4Z5;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Config/Cortex-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = Curion;
 				INFOPLIST_KEY_NSCameraUsageDescription = "Curion doesn't use the camera; this notice is required because the app includes a real-time media library that references camera APIs.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Curion uses your microphone so you can talk to the simulated patient during a Simulator Case.";
@@ -276,6 +365,7 @@
 				DEVELOPMENT_TEAM = V45665P4Z5;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Config/Cortex-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = Curion;
 				INFOPLIST_KEY_NSCameraUsageDescription = "Curion doesn't use the camera; this notice is required because the app includes a real-time media library that references camera APIs.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Curion uses your microphone so you can talk to the simulated patient during a Simulator Case.";
@@ -355,6 +445,58 @@
 			};
 			name = Release;
 		};
+		200000000000000000000F09 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = CurionWidgets/CurionWidgets.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 3;
+				DEVELOPMENT_TEAM = V45665P4Z5;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Config/CurionWidgets-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = Curion;
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.2.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.docriddles.cortex.widgets;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		200000000000000000000F0A /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = CurionWidgets/CurionWidgets.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 3;
+				DEVELOPMENT_TEAM = V45665P4Z5;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Config/CurionWidgets-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = Curion;
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.2.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.docriddles.cortex.widgets;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -381,6 +523,15 @@
 			buildConfigurations = (
 				100000000000000000000B0B /* Debug */,
 				100000000000000000000B0C /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		200000000000000000000F08 /* Build configuration list for PBXNativeTarget "CurionWidgets" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				200000000000000000000F09 /* Debug */,
+				200000000000000000000F0A /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

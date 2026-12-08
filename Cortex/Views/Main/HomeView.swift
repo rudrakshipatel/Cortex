@@ -898,6 +898,7 @@ struct MeView: View {
             }.buttonStyle(PressStyle())
             rowBody("Dark mode") { ThemeToggle() }
             ReminderRows()
+            FeedbackModeRow()
             row("Terms of use") { openURL(CX.termsURL) }
             row("Privacy Policy") { openURL(CX.privacyURL) }
             row("FAQs") { infoPage = .faqs }

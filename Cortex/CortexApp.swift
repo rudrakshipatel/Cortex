@@ -17,6 +17,8 @@ struct CortexApp: App {
         CXFonts.register()   // bundled Instrument Serif display face
         // Boot PostHog analytics (no-op until a real phc_… key is set).
         Analytics.start()
+        // Haptics / sounds (Me ▸ Feedback). Only the player app turns this on.
+        Feedback.isEnabled = true
     }
 
     var body: some Scene {
@@ -29,6 +31,9 @@ struct CortexApp: App {
                 .environmentObject(SupabaseService.shared)
                 .tint(CX.ink)
                 .preferredColorScheme(darkMode ? .dark : .light)
+                // Widgets follow Curion's own Light/Dark setting, not the iPhone's.
+                .onAppear { WidgetSync.updateAppearance(dark: darkMode) }
+                .onChange(of: darkMode) { _, dark in WidgetSync.updateAppearance(dark: dark) }
                 // Refill Energy (and roll the league) whenever the app comes to the
                 // foreground, so a new GMT day restores energy even if the app was
                 // left open or backgrounded across midnight.
@@ -44,6 +49,11 @@ struct CortexApp: App {
                 // user activity when the app is already running, and as a plain
                 // URL open on a cold launch — handle both.
                 .onOpenURL { url in
+                    // Home Screen / Lock Screen widget taps (curion://…).
+                    if let route = WidgetRoute(url: url) {
+                        WidgetRouter.debugLog("open url \(url.absoluteString) → \(route)")
+                        WidgetRouter.shared.pending = route; return
+                    }
                     if let link = CortexLink.parse(url) { app.pendingLink = link }
                 }
                 .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
@@ -122,6 +132,8 @@ struct RootView: View {
         // player into many people.
         .onChange(of: sb.userId) { old, new in
             if (new ?? "").isEmpty, let prev = old, !prev.isEmpty { Analytics.reset() }
+            // Signed out / deleted: nothing personal stays on the widgets.
+            if (new ?? "").isEmpty { WidgetSync.clear() }
         }
     }
 }

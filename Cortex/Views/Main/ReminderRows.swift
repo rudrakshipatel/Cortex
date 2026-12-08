@@ -22,15 +22,15 @@ struct ReminderRows: View {
     var body: some View {
         VStack(spacing: 0) {
             line("Reminder") {
-                Toggle("Reminder", isOn: $isOn)
+                Toggle("Reminder", isOn: $isOn.withToggleFeedback())
                     .labelsHidden()
-                    .tint(CX.mustard)
+                    .toggleStyle(CurionSwitchStyle(tint: CX.mustard))
             }
             if isOn {
                 line("Time") {
-                    DatePicker("Reminder time", selection: time, displayedComponents: .hourAndMinute)
-                        .labelsHidden()
-                        .tint(CX.tomato)
+                    // Curion's own picker: the system wheels vibrate by themselves,
+                    // ignoring the Feedback setting.
+                    CurionTimePicker(selection: time, title: "Reminder time")
                 }
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }

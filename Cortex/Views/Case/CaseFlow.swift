@@ -229,9 +229,9 @@ struct CaseFlow: View {
         if session.solved {
             app.recordCaseSolved(clinicalCase.id, earned: session.earnedXP, outOf: CaseSession.maxXP)
             app.markCaseSolved(clinicalCase.id, specialty: clinicalCase.specialty)   // also counts toward specialty mastery
-            UINotificationFeedbackGenerator().notificationOccurred(.success)   // celebratory haptic
+            Feedback.play(.correctAnswer)
         } else {
-            UINotificationFeedbackGenerator().notificationOccurred(.warning)
+            Feedback.play(.wrongAnswer)
         }
         if session.solved { app.recordCaseFinished() }   // the Me tab's case count
         app.registerDailyActivity()      // advance / reset the day streak

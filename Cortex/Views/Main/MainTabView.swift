@@ -30,6 +30,9 @@ struct MainTabView: View {
     /// True while the visible tab shows a page that asks for the full screen
     /// (e.g. a case's detail page with its Start button at the bottom).
     @State private var hideTabBar = false
+    /// Widget taps (see WidgetRoute) and the data the widgets show.
+    @ObservedObject private var widgetRouter = WidgetRouter.shared
+    @Environment(\.scenePhase) private var scenePhase
 
     @ViewBuilder private func tabContent<V: View>(_ i: Int, _ view: V) -> some View {
         if tab == i || visited.contains(i) {
@@ -48,6 +51,51 @@ struct MainTabView: View {
         visited.insert(1)
         withAnimation(.spring(response: 0.38, dampingFraction: 0.78)) { tab = 1 }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { simDeepLink = c }
+    }
+
+    private func syncWidgets() { WidgetSync.update(app: app, sim: simStore) }
+
+    private func go(_ t: Int) {
+        visited.insert(t)
+        withAnimation(.spring(response: 0.38, dampingFraction: 0.78)) { tab = t }
+    }
+
+    /// A widget was tapped: open the matching existing screen.
+    private func handle(_ route: WidgetRoute) {
+        widgetRouter.pending = nil
+        WidgetRouter.debugLog("handle \(route) (tour active: \(coach.isActive))")
+        guard !coach.isActive else { return }   // never interrupt the guided tour
+        switch route {
+        case .home:      go(0)
+        case .simulator:
+            simDeepLink = nil            // land on the Simulator home, not a case left open earlier
+            go(1)
+        case .practice:  go(2)
+        case .me:        go(4)
+        case .simSpecialty(let name):
+            Task {
+                if simStore.cases.isEmpty { await simStore.loadCases() }
+                // Mid-encounter: never pull the player out of their patient.
+                guard simStore.activeCase == nil else { go(1); return }
+                // Only cases from THIS specialty, bucketed exactly like the Simulator tab.
+                let pool = simStore.cases.filter { $0.specialty == name }
+                guard !pool.isEmpty else { simDeepLink = nil; go(1); return }
+                // Prefer one the player can play and hasn't solved yet. A Pro-locked
+                // case still opens its detail page, whose Start button shows the paywall.
+                let playable = pool.filter { app.isSimCaseUnlocked(isFree: $0.isFree) }
+                let fresh = playable.filter { !app.isSimCaseSolved($0.id) }
+                guard let pick = fresh.randomElement() ?? playable.randomElement() ?? pool.randomElement() else { return }
+                simDeepLink = nil        // close any case page already open first
+                openPatient(pick)
+            }
+        case .simCase(let id):
+            Task {
+                if simStore.cases.isEmpty { await simStore.loadCases() }
+                guard let c = simStore.cases.first(where: { $0.id == id }) else { go(1); return }
+                // Same rule as Home's card: locked cases stay behind Pro.
+                if app.isSimCaseUnlocked(isFree: c.isFree) { openPatient(c) } else { go(0) }
+            }
+        }
     }
 
     var body: some View {
@@ -88,7 +136,16 @@ struct MainTabView: View {
         // Start the tour once per signed-in user, after first layout settles.
         .onAppear {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { _ = coach.startIfNeeded() }
+            syncWidgets()
+            if let r = widgetRouter.pending { DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { handle(r) } }
         }
+        .onChange(of: widgetRouter.pending) { _, r in if let r { handle(r) } }
+        // Keep the widgets' snapshot in step with what the app shows.
+        .onChange(of: scenePhase) { _, p in if p != .active { syncWidgets() } }
+        .onChange(of: simStore.homeFeaturedId) { _, _ in syncWidgets() }
+        .onChange(of: simStore.cases.count) { _, _ in syncWidgets() }
+        .onChange(of: app.solvedSimCaseIDs) { _, _ in syncWidgets() }
+        .onChange(of: app.isPro) { _, _ in syncWidgets() }
         // A case link a friend shared. Open it from what's already downloaded;
         // if this device hasn't got that case yet, pull the content feed once
         // and try again (a brand-new install lands here before its first sync).

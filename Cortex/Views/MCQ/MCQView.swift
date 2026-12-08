@@ -432,7 +432,7 @@ struct MCQSessionView: View {
             answered += 1
             if right { correctCount += 1 }
             app.recordMCQ(m.id, correct: right)
-            UINotificationFeedbackGenerator().notificationOccurred(right ? .success : .error)
+            Feedback.play(right ? .correctAnswer : .wrongAnswer)
         } label: {
             HStack(alignment: .top, spacing: 12) {
                 Text(MCQ.letters[i]).font(.system(size: 15, weight: .bold))

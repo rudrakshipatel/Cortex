@@ -51,7 +51,6 @@ struct ProMemberView: View {
             .accessibilityLabel("Curion Pro")
             Spacer(minLength: 8)
             Button {
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
                 onClose()
             } label: {
                 Image(systemName: "xmark")

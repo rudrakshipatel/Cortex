@@ -3,7 +3,8 @@ import UIKit
 
 /// Me ▸ Dark mode switch.
 ///
-/// Smooth by design: the switch slides on its own first (with its haptic), and
+/// Smooth by design: the switch slides on its own first (its feedback goes
+/// through `Feedback`, so the Sound / Haptics / Off setting applies), and
 /// only then does the app change theme — as ONE cross-fade over the whole
 /// screen. Previously the theme flipped mid-slide, so the switch re-rendered
 /// half-way through its animation and every colour changed in pieces (the glitch).
@@ -14,9 +15,9 @@ struct ThemeToggle: View {
     @State private var pending: Task<Void, Never>?
 
     var body: some View {
-        Toggle("Dark mode", isOn: $isOn)
+        Toggle("Dark mode", isOn: $isOn.withToggleFeedback())
             .labelsHidden()
-            .tint(CX.mustard)
+            .toggleStyle(CurionSwitchStyle(tint: CX.mustard))
             .onAppear { isOn = darkMode }
             .onChange(of: isOn) { _, on in
                 pending?.cancel()

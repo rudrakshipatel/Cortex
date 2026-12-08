@@ -189,7 +189,7 @@ private struct PopIn: ViewModifier {
             .opacity(shown ? 1 : 0)
             .onAppear {
                 DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
-                    UISelectionFeedbackGenerator().selectionChanged()
+                    Feedback.accent(.selection)
                     withAnimation(.spring(response: 0.45, dampingFraction: 0.62)) { shown = true }
                 }
             }

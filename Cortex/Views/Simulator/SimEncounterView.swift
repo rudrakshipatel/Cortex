@@ -68,6 +68,7 @@ struct SimEncounterView: View {
                 remaining = total
             }
             store.waveform.start()
+            syncVoiceMute()
             if let sheet = demoSheet {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
                     showChart = sheet == "chart"; showAct = sheet == "act"; showDrVix = sheet == "drvix"; showMonitor = sheet == "monitor"
@@ -81,7 +82,10 @@ struct SimEncounterView: View {
                 if !store.demoMode { walkthrough.startIfNeeded() }
             }
         }
-        .onDisappear { store.waveform.stop() }
+        .onDisappear {
+            store.waveform.stop()
+            Feedback.voiceConversationActive = false
+        }
         .onReceive(clock) { _ in
             guard store.phase != .debrief else { return }
             if remaining > 0 { remaining -= 1 }
@@ -103,7 +107,12 @@ struct SimEncounterView: View {
             if anyOpen { store.pauseMicForSheet() } else { store.resumeMicForSheet() }
         }
         // When the case is discharged/ended, drop any open sheet so the debrief shows.
+        // UI sounds never talk over a voice: muted while the patient conversation
+        // is live and while Dr. Vix reads the debrief aloud. The debrief's own
+        // pass/fail result sound still plays (the conversation has ended by then).
+        .onChange(of: store.debriefSpeaking) { _, _ in syncVoiceMute() }
         .onChange(of: store.phase) { _, p in
+            syncVoiceMute()
             if p == .debrief {
                 showAct = false; showChart = false; showMonitor = false; showTranscript = false; showDrVix = false
                 // Solving the free case consumes it — it's Pro-locked from now on.
@@ -140,6 +149,11 @@ struct SimEncounterView: View {
         } message: { Text("You'll get your scored debrief for this encounter.") }
         // The in-encounter walkthrough spotlight (steps 1–6, 9 + completion).
         .simWalkthroughHost(walkthrough, host: .encounter)
+    }
+
+    /// Sound mode stays quiet while a voice is playing or listening.
+    private func syncVoiceMute() {
+        Feedback.voiceConversationActive = store.phase != .debrief || store.debriefSpeaking
     }
 
     /// Keep the Perform sheet in step with the walkthrough: open it for the

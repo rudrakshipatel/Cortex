@@ -182,6 +182,9 @@ struct SimActSheet: View {
 struct SimDrVixSheet: View {
     @ObservedObject var store: SimulatorStore
     @State private var draft = ""
+    /// Messages already in the chat when the sheet opened show in full; anything
+    /// added after that writes itself in word by word, like the encounter chat.
+    @State private var preexisting: Set<UUID>? = nil
     private let quick = ["What should I do next?",
                          "What's the most dangerous diagnosis to rule out?",
                          "What am I missing?",
@@ -194,7 +197,7 @@ struct SimDrVixSheet: View {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 12) {
                             header
-                            ForEach(store.mentorChat) { bubble($0) }
+                            ForEach(store.mentorChat) { bubble($0, proxy: proxy) }
                             if store.busy {
                                 HStack(spacing: 8) { ProgressView().tint(Sim.accent)
                                     Text("Dr. Vix is thinking…").font(Sim.mono(11)).foregroundStyle(Sim.faint) }
@@ -204,6 +207,7 @@ struct SimDrVixSheet: View {
                     }
                     .onChange(of: store.mentorChat.count) { _, _ in withAnimation { proxy.scrollTo("bottom", anchor: .bottom) } }
                 }
+                .onAppear { if preexisting == nil { preexisting = Set(store.mentorChat.map(\.id)) } }
                 composer
             }
         }
@@ -230,10 +234,17 @@ struct SimDrVixSheet: View {
         }
     }
 
-    private func bubble(_ line: SimMentorLine) -> some View {
-        HStack {
+    private func bubble(_ line: SimMentorLine, proxy: ScrollViewProxy) -> some View {
+        let animate = preexisting.map { !$0.contains(line.id) } ?? false
+        return HStack {
             if !line.fromMentor { Spacer(minLength: 40) }
-            Text(line.text).font(CX.body(15)).foregroundStyle(line.fromMentor ? CX.inkFixed : CX.onCtaCream)
+            // Same word-by-word reveal as the patient conversation: your question
+            // plays back briskly, Dr. Vix's answer at an easy reading pace.
+            SimWordReveal(text: line.text, font: CX.body(15),
+                          color: line.fromMentor ? CX.inkFixed : CX.onCtaCream,
+                          interval: line.fromMentor ? 0.06 : 0.085, animate: animate,
+                          onGrow: { withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) { proxy.scrollTo("bottom", anchor: .bottom) } })
+                .fixedSize(horizontal: false, vertical: true)
                 .multilineTextAlignment(.leading)
                 .padding(.horizontal, 14).padding(.vertical, 11)
                 .background {
@@ -519,6 +530,7 @@ struct SimDebriefView: View {
         store.xpAwarded = true
         // Every finished case (passed or not) feeds the Me → Insights chart.
         app.recordCompetencies(competencyResult(d))
+        Feedback.play(passed(d) ? .correctAnswer : .wrongAnswer)   // once, when the result lands
         if passed(d) {
             app.award(xp: overall(d))
             app.recordCaseFinished()     // counts toward the Me tab's case count

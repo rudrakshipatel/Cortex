@@ -166,7 +166,7 @@ struct SimulatorView: View {
                             if let next = offered(sp) {
                                 SimDepartmentCard(
                                     emoji: specialtyEmoji(sp.name), name: sp.name,
-                                    teaser: "\(next.patientName), \(next.patientAge) · \(next.chiefComplaint)",
+                                    teaser: "\(next.patientName), \(next.patientAgeText) · \(next.chiefComplaint)",
                                     caseItem: next, store: store,
                                     locked: !app.isSimCaseUnlocked(isFree: next.isFree),
                                     allSolved: !sp.cases.isEmpty && sp.cases.allSatisfy { app.isSimCaseSolved($0.id) },
@@ -328,7 +328,7 @@ private struct SimSpecialtyCaseRow: View {
                     }
                 }
                 Text(caseItem.title).font(CX.title(19)).foregroundStyle(t.text).lineLimit(2)
-                Text("\(caseItem.patientName), \(caseItem.patientAge) · \(caseItem.chiefComplaint)")
+                Text("\(caseItem.patientName), \(caseItem.patientAgeText) · \(caseItem.chiefComplaint)")
                     .font(CX.body(13)).foregroundStyle(t.sub).lineLimit(2)
             }
             Spacer(minLength: 0)
@@ -545,7 +545,7 @@ private struct SimCaseDetail: View {
 
                     CXToneCard(tone: .mustard) {
                         VStack(alignment: .leading, spacing: 12) {
-                            row("Patient", "\(caseItem.patientName), \(caseItem.patientAge), \(caseItem.patientSex)")
+                            row("Patient", "\(caseItem.patientName), \(caseItem.patientAgeText), \(caseItem.patientSex)")
                             row("Chief complaint", "“\(caseItem.chiefComplaint)”")
                             row("Difficulty", caseItem.difficulty)
                             row("Estimated time", "~\(caseItem.countdownMinutes) minutes")

@@ -242,7 +242,7 @@ private struct OnbPop: ViewModifier {
             .opacity(on ? 1 : 0)
             .onAppear {
                 DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
-                    if haptic { UIImpactFeedbackGenerator(style: .soft).impactOccurred() }
+                    if haptic { Feedback.accent(.soft) }
                     withAnimation(.spring(response: 0.42, dampingFraction: 0.6)) { on = true }
                 }
             }
@@ -270,7 +270,6 @@ extension View {
     }
 }
 
-private func onbTap() { UISelectionFeedbackGenerator().selectionChanged() }
 
 // MARK: - Shared chrome
 
@@ -303,7 +302,6 @@ private struct OnbNav: View {
     var body: some View {
         HStack(spacing: 14) {
             Button {
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
                 onBack()
             } label: {
                 Image(systemName: "chevron.left")
@@ -415,7 +413,6 @@ private struct OnbOption<Lead: View>: View {
 
     var body: some View {
         Button {
-            onbTap()
             action()
         } label: {
             HStack(spacing: 13) {
@@ -479,7 +476,6 @@ private struct OnbChip: View {
     let action: () -> Void
     var body: some View {
         Button {
-            onbTap()
             action()
         } label: {
             HStack(spacing: 5) {
@@ -532,7 +528,6 @@ private struct OnbCTA: View {
     let action: () -> Void
     var body: some View {
         Button {
-            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
             action()
         } label: {
             Text(title)
@@ -686,7 +681,7 @@ struct OnbHookScreen: View {
         try? await Task.sleep(for: .seconds(0.45))
         withAnimation(.spring(response: 0.35, dampingFraction: 0.6)) { ticks = 2 }
         try? await Task.sleep(for: .seconds(0.45))
-        UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
+        Feedback.accent(.rigid)
         withAnimation(.spring(response: 0.38, dampingFraction: 0.5)) { grade = true }
     }
 
@@ -997,7 +992,7 @@ private struct OnbLetterScene: View {
         withAnimation(.spring(response: 0.75, dampingFraction: 0.82).delay(0.55)) { letterUp = true }
         withAnimation(.spring(response: 0.5, dampingFraction: 0.6).delay(0.6)) { vixIn = true }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) {
-            UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
+            Feedback.accent(.rigid)
             withAnimation(.spring(response: 0.28, dampingFraction: 0.55)) { stamped = true }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
@@ -1477,7 +1472,7 @@ struct OnbExamScreen: View {
                 VStack(spacing: 0) {
                     ForEach(Array(matches.enumerated()), id: \.element.name) { i, m in
                         Button {
-                            onbTap(); a.customExam = m.name; typing = false
+                            Feedback.play(.buttonTapped); a.customExam = m.name; typing = false
                         } label: {
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(m.name).font(.system(size: 14.5, weight: .bold)).foregroundStyle(CX.ink)
@@ -1509,7 +1504,7 @@ struct OnbExamScreen: View {
                 OnbMonthPicker(month: $a.examMonth, year: $a.examYear, unsure: $a.notBooked, weeks: a.weeksToExam).padding(.top, 10).transition(.opacity)
             } else {
                 Button {
-                    onbTap(); typing = false
+                    typing = false
                     withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) { otherMonths = true }
                 } label: {
                     HStack {
@@ -1585,7 +1580,7 @@ private struct OnbMonthPicker: View {
     }
 
     private func yearButton(_ icon: String, enabled: Bool, _ action: @escaping () -> Void) -> some View {
-        Button { onbTap(); withAnimation { action() } } label: {
+        Button { Feedback.play(.buttonTapped); withAnimation { action() } } label: {
             Image(systemName: icon).font(.system(size: 11, weight: .bold))
                 .foregroundStyle(enabled ? CX.ink : CX.muted.opacity(0.5))
                 .frame(width: 26, height: 26)
@@ -1599,7 +1594,6 @@ private struct OnbMonthPicker: View {
         let past = year == thisYear && m < thisMonth
         let on = month == m && !unsure
         return Button {
-            onbTap()
             month = m; unsure = false
         } label: {
             Text(cal.shortMonthSymbols[m - 1])
@@ -1695,7 +1689,7 @@ private struct OnbExamPayoff: View {
         .onAppear {
             withAnimation(.easeInOut(duration: 1.3).delay(0.35)) { drawn = 1 }
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.55) {
-                UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+                Feedback.accent(.soft)
                 withAnimation(.spring(response: 0.4, dampingFraction: 0.55)) { dots = true }
             }
         }
@@ -2044,7 +2038,7 @@ private struct OnbRotationPayoff: View {
         .onAppear {
             for i in 1...4 {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.25 + Double(i) * 0.28) {
-                    if i == 4 { UIImpactFeedbackGenerator(style: .soft).impactOccurred() }
+                    if i == 4 { Feedback.accent(.soft) }
                     withAnimation(.spring(response: 0.45, dampingFraction: 0.7)) { lit = i }
                 }
             }
@@ -2135,7 +2129,7 @@ private struct OnbRetentionPayoff: View {
         }
         .onAppear {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
-                UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+                Feedback.accent(.soft)
                 withAnimation(.easeInOut(duration: 0.9)) { later = true }
             }
         }
@@ -2279,7 +2273,7 @@ private struct OnbReasoningPayoff: View {
             withAnimation(.spring(response: 0.45, dampingFraction: 0.8)) { hint = true }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
-            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            Feedback.accent(.medium)
             withAnimation(.spring(response: 0.4, dampingFraction: 0.55)) { caught = true }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 3.6) {
@@ -2392,8 +2386,8 @@ struct OnbSpecialtiesScreen: View {
                             .font(.system(size: 12.5)).foregroundStyle(CX.muted)
                     }
                     Spacer(minLength: 4)
-                    Toggle("", isOn: $a.mixAll).labelsHidden().tint(CX.olive)
-                        .onChange(of: a.mixAll) { _, _ in onbTap() }
+                    Toggle("Mix in everything else too", isOn: $a.mixAll.withToggleFeedback()).labelsHidden()
+                        .toggleStyle(CurionSwitchStyle(tint: CX.olive))
                 }
                 .padding(.horizontal, 14).padding(.vertical, 13)
                 .background(CX.paper, in: RoundedRectangle(cornerRadius: 16, style: .continuous))

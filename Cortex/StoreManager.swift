@@ -140,11 +140,14 @@ final class StoreManager: ObservableObject {
         let result = try await Purchases.shared.purchase(product: product)
         if result.userCancelled { return .cancelled }
         apply(result.customerInfo)
+        var landed = false
         for delay in [1.0, 2.0, 3.0, 5.0, 8.0] {
             try? await Task.sleep(for: .seconds(delay))
             await SupabaseService.shared.refreshCredits()
-            if (SupabaseService.shared.credits?.total ?? 0) > before { break }
+            if (SupabaseService.shared.credits?.total ?? 0) > before { landed = true; break }
         }
+        // Feedback only once the credits are actually on the account.
+        if landed { Feedback.play(.creditsPurchased) }
         return .success
     }
 
@@ -160,6 +163,8 @@ final class StoreManager: ObservableObject {
         let result = try await Purchases.shared.purchase(package: plan.package)
         if result.userCancelled { return .cancelled }
         apply(result.customerInfo)
+        // Feedback only once RevenueCat has verified the Pro entitlement.
+        if isPro { Feedback.play(.subscriptionPurchased) }
         return .success
     }
 

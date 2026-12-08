@@ -49,7 +49,6 @@ struct CurionPaywall: View {
             .accessibilityLabel("Curion Pro")
             Spacer(minLength: 8)
             Button {
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
                 onClose()
             } label: {
                 Image(systemName: "xmark")
@@ -195,7 +194,7 @@ struct CurionPaywall: View {
         let on = plan.id == selectedID
         let sub = on ? CX.onCtaCream.opacity(0.78) : CX.muted
         return Button {
-            UISelectionFeedbackGenerator().selectionChanged()
+            Feedback.play(.buttonTapped)
             withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { selectedID = plan.id }
         } label: {
             VStack(alignment: .leading, spacing: 0) {
