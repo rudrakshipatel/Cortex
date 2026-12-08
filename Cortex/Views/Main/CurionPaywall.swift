@@ -6,7 +6,7 @@ import SwiftUI
 ///
 /// Layout: Dr. Vix + "curion Pro" header · a chip and headline personalised
 /// from the onboarding goal / exam · a scrolling Free-vs-Pro table that fades
-/// under the plans · Yearly (shown per month) and Monthly plans · trial CTA.
+/// under the plans · Yearly and Monthly plans (billed amount largest; per-month note secondary) · trial CTA.
 struct CurionPaywall: View {
     /// Close (X) tapped, or nothing to buy.
     var onClose: () -> Void
@@ -153,9 +153,9 @@ struct CurionPaywall: View {
     @ViewBuilder private var plansRow: some View {
         if let yearly, let monthly {
             HStack(spacing: 12) {
-                planCard(yearly, tag: yearlyTag, perMonth: yearly.monthlyEquivalentString ?? yearly.priceString,
-                         line2: "Billed yearly", line3: Text(yearly.priceString).bold() + Text(" a year"))
-                planCard(monthly, tag: monthly.trialLabel.flatMap(PaywallTrial.tag), perMonth: monthly.priceString,
+                planCard(yearly, tag: yearlyTag, price: yearly.priceString, period: "/year",
+                         line2: "Billed yearly", line3: Text(Self.perMonthNote(yearly)))
+                planCard(monthly, tag: monthly.trialLabel.flatMap(PaywallTrial.tag), price: monthly.priceString, period: "/month",
                          line2: "Billed monthly", line3: Text("Cancel anytime"))
             }
         } else if !store.plans.isEmpty {
@@ -163,9 +163,9 @@ struct CurionPaywall: View {
             HStack(spacing: 12) {
                 ForEach(orderedPlans) { p in
                     planCard(p, tag: p.trialLabel.flatMap(PaywallTrial.tag),
-                             perMonth: p.isAnnual ? (p.monthlyEquivalentString ?? p.priceString) : p.priceString,
+                             price: p.priceString, period: p.isAnnual ? "/year" : "/month",
                              line2: p.isAnnual ? "Billed yearly" : "Billed monthly",
-                             line3: p.isAnnual ? Text(p.priceString).bold() + Text(" a year") : Text("Cancel anytime"))
+                             line3: Text(p.isAnnual ? Self.perMonthNote(p) : "Cancel anytime"))
                 }
             }
         } else {
@@ -182,7 +182,16 @@ struct CurionPaywall: View {
         }
     }
 
-    private func planCard(_ plan: ProPlan, tag: String?, perMonth: String, line2: String, line3: Text) -> some View {
+    /// Small, secondary per-month breakdown for the yearly plan. App Review
+    /// (guideline 3.1.2(c)): the BILLED amount must be the most prominent price,
+    /// so this sits below it in small muted type.
+    private static func perMonthNote(_ p: ProPlan) -> String {
+        guard let m = p.monthlyEquivalentString else { return "Cancel anytime" }
+        return "Works out to \(m)/month"
+    }
+
+    /// `price` is the amount actually billed each period (shown largest).
+    private func planCard(_ plan: ProPlan, tag: String?, price: String, period: String, line2: String, line3: Text) -> some View {
         let on = plan.id == selectedID
         let sub = on ? CX.onCtaCream.opacity(0.78) : CX.muted
         return Button {
@@ -204,13 +213,13 @@ struct CurionPaywall: View {
                         .font(.system(size: 15, weight: .semibold))
                 }
                 HStack(alignment: .firstTextBaseline, spacing: 3) {
-                    Text(perMonth).font(CX.serif(23, .semibold))
-                    Text("/month").font(.system(size: 12.5, weight: .semibold)).opacity(0.8)
+                    Text(price).font(CX.serif(23, .semibold))
+                    Text(period).font(.system(size: 12.5, weight: .semibold)).opacity(0.8)
                 }
                 .lineLimit(1).minimumScaleFactor(0.7)
                 .padding(.top, 5)
                 Text(line2).font(.system(size: 11.5)).foregroundStyle(sub).padding(.top, 2)
-                line3.font(.system(size: 11.5)).foregroundStyle(on ? CX.onCtaCream : CX.muted)
+                line3.font(.system(size: 11.5)).foregroundStyle(sub)
                     .lineLimit(1).minimumScaleFactor(0.8)
                     .padding(.top, 1)
             }
