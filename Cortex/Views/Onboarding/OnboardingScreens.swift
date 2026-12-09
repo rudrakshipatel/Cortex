@@ -1680,7 +1680,7 @@ private struct OnbExamPayoff: View {
             VStack(alignment: .leading, spacing: 16) {
                 chartCard.onbRise(0)
                 VStack(alignment: .leading, spacing: 11) {
-                    reason(CX.tomato, "16 \(exam)-style station types", "History, examination, counselling, ethics — timed like the real thing").onbRise(1, base: 0.9)
+                    reason(CX.tomato, "\(exam)-style station types", "History, examination, counselling, ethics — timed like the real thing").onbRise(1, base: 0.9)
                     reason(CX.blue, "Marked the way examiners mark", "Data gathering · management · interpersonal skills").onbRise(2, base: 0.9)
                     reason(CX.olive, "Weak stations come back", "Missed it today? It returns until it sticks").onbRise(3, base: 0.9)
                 }
