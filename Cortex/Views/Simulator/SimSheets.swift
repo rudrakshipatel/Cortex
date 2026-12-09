@@ -69,13 +69,6 @@ struct SimMonitorSheet: View {
             SimGlass { VStack(alignment: .leading, spacing: 8) { content() }.frame(maxWidth: .infinity, alignment: .leading) }
         }
     }
-    private func monitorRow(_ name: String, _ value: String, abnormal: Bool = false, critical: Bool = false) -> some View {
-        HStack(alignment: .top) {
-            Text(name).font(Sim.title(14, .medium)).foregroundStyle(Sim.dim).frame(width: 120, alignment: .leading)
-            Text(value).font(Sim.title(14)).foregroundStyle(critical ? Sim.red : (abnormal ? Sim.amber : Sim.text))
-            Spacer(minLength: 0)
-        }
-    }
 }
 
 // MARK: - ACT hub ("Clinical Moves")
@@ -693,44 +686,6 @@ struct SimDebriefView: View {
         case 20..<30: return "E"
         default: return "F"
         }
-    }
-}
-
-/// A collapsible debrief card — tap the header to expand/collapse a long list
-/// (used for Clinical decisions and Missed, which can run long).
-private struct SimDebriefSection: View {
-    let title: String
-    let items: [String]
-    let color: Color
-    let icon: String
-    @State private var expanded = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Button { withAnimation(.easeInOut(duration: 0.2)) { expanded.toggle() } } label: {
-                HStack(spacing: 8) {
-                    Text(title).font(Sim.mono(10, .bold)).foregroundStyle(Sim.faint).tracking(1.5)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    Text("\(items.count)").font(Sim.mono(12, .bold)).foregroundStyle(color)
-                    Image(systemName: expanded ? "chevron.up" : "chevron.down")
-                        .font(.system(size: 12, weight: .bold)).foregroundStyle(Sim.faint)
-                }
-            }.buttonStyle(.plain)
-            if expanded {
-                VStack(alignment: .leading, spacing: 10) {
-                    ForEach(items, id: \.self) { it in
-                        HStack(alignment: .top, spacing: 10) {
-                            Image(systemName: icon).font(.system(size: 12, weight: .bold)).foregroundStyle(color).padding(.top, 2)
-                            Text(it).font(Sim.title(14)).foregroundStyle(Sim.text).frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                    }
-                }.padding(.top, 12)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(16)
-        .background(Sim.card, in: RoundedRectangle(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16).stroke(Sim.hair, lineWidth: 1))
     }
 }
 

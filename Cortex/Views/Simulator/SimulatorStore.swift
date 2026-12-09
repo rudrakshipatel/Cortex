@@ -86,7 +86,6 @@ final class SimulatorStore: ObservableObject {
     private var imageLoading: Set<String> = []
 
     @Published var mentorChat: [SimMentorLine] = []   // Q&A with Dr. Vix, the mentor
-    @Published var mentorVoice: VoiceState = .idle    // push-to-talk state for Dr. Vix
     /// DEBUG marketing demo (MarketingDemo.swift): no server calls at all.
     var demoMode = false
 
@@ -206,13 +205,6 @@ final class SimulatorStore: ObservableObject {
         voiceState = .idle
     }
 
-    func setPhase(_ p: SimPhase) async {
-        phase = p
-        guard let id = encounterId else { return }
-        await sb.simSetPhase(encounterId: id, phase: p.rawValue)
-        if p != .history { micOn = false; stt.stop(); cascade.stop(); voiceState = .idle }
-    }
-
     // MARK: Cascade voice (continuous, hands-free)
 
     /// Tap the orb to turn the mic ON (start a flowing conversation) or OFF. While
@@ -315,16 +307,6 @@ final class SimulatorStore: ObservableObject {
         busy = false
         if sb.outOfCredits { micOn = false; stt.stop(); voiceState = .idle; return }
         if netError { micOn = false; stt.stop(); voiceState = .unavailable(Self.connectivityMessage) }
-    }
-
-    private func startListening() async {
-        guard encounterId != nil else { return }
-        // Record-the-whole-question-then-upload (server-side STT). We use this over the
-        // client-side streaming STT because the direct Deepgram WebSocket drops audio
-        // mid-stream on flaky networks → half-captured, garbled questions ("can you…").
-        // Recording the full utterance locally and uploading it means the ENTIRE
-        // question is always captured and transcribed — higher latency, but reliable.
-        await startRecording()
     }
 
     /// Shared NDJSON frame handler for the streamed voice reply.
@@ -580,59 +562,7 @@ final class SimulatorStore: ObservableObject {
         await finish()
     }
 
-    /// Let time pass — advances the deterministic physiology by `minutes`.
-    func advanceTime(_ minutes: Int) async {
-        guard !busy else { return }
-        busy = true; defer { busy = false }
-        _ = await turn(["action": ["type": "advance_time", "minutes": minutes]])
-    }
-
     // MARK: Dr. Vix by voice (push-to-talk, same cascade as the patient)
-
-    func toggleDrVixVoice() async {
-        switch mentorVoice {
-        case .recording:          await stopAndSendMentor()
-        case .idle, .unavailable: await startMentorRecording()
-        case .speaking:           cascade.stop(); await startMentorRecording()
-        case .thinking:           break
-        }
-    }
-
-    private func startMentorRecording() async {
-        guard encounterId != nil else { return }
-        guard await cascade.requestPermission() else {
-            mentorVoice = .unavailable("Microphone access is off. Turn it on in Settings ▸ Curion, or type your question.")
-            return
-        }
-        do { try cascade.startRecording(); mentorVoice = .recording }
-        catch { mentorVoice = .unavailable((error as NSError).localizedDescription) }
-    }
-
-    private func stopAndSendMentor() async {
-        guard let data = cascade.stopRecording(), !data.isEmpty else { mentorVoice = .idle; return }
-        mentorVoice = .thinking
-        busy = true
-        let resp = await turn(["mentor": true, "audio_base64": data.base64EncodedString(), "mime": "audio/mp4"])
-        busy = false
-        guard let resp else {
-            mentorVoice = sb.outOfCredits ? .idle : .unavailable(loadError ?? "Voice failed — please try again.")
-            return
-        }
-        if let heard = (resp["heardText"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !heard.isEmpty {
-            mentorChat.append(SimMentorLine(fromMentor: false, text: heard))
-        }
-        let tutor = resp["tutor"] as? [String: Any]
-        let msg = (tutor?["message"] as? String) ?? (resp["reply"] as? String) ?? "Let's think it through together."
-        mentorChat.append(SimMentorLine(fromMentor: true, text: msg))
-        if let audio = resp["audio"] as? [String: Any],
-           let b64 = audio["base64"] as? String, let audioData = Data(base64Encoded: b64) {
-            mentorVoice = .speaking
-            cascade.onPlaybackFinished = { [weak self] in self?.mentorVoice = .idle }
-            cascade.play(audioData)
-        } else {
-            mentorVoice = .idle
-        }
-    }
 
     /// Ask Dr. Vix (the mentor) a question mid-case — a Socratic tutor turn.
     /// The exchange is kept in `mentorChat`. Using the mentor costs points.
@@ -743,13 +673,6 @@ final class SimulatorStore: ObservableObject {
         }
     }
 
-    func submitTreatment(_ choice: String) async {
-        guard !busy else { return }
-        busy = true; defer { busy = false }
-        treatmentChoice = choice
-        _ = await turn(["action": ["type": "treat", "order": ["rawDrug": choice, "drugId": choice, "freeText": choice]]])
-    }
-
     /// Record a differential diagnosis the student considered (deduped server-side).
     /// Used by the Discharge diagnosis step — feeds the d_differentials marking.
     func addDifferential(_ name: String) async {
@@ -757,27 +680,6 @@ final class SimulatorStore: ObservableObject {
         guard !n.isEmpty, !busy else { return }
         busy = true; defer { busy = false }
         _ = await turn(["action": ["type": "differential", "name": n]])
-    }
-
-    @Published var debriefSpeaking = false
-
-    /// The spoken version of the debrief for Dr. Vix to read aloud — the narrative
-    /// followed by EVERY point from What you did well, Clinical decisions, and Missed.
-    private var spokenDebrief: String {
-        guard let d = debrief else { return "" }
-        func speakList(_ label: String, _ items: [String]) -> String? {
-            let clean = items.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
-            guard !clean.isEmpty else { return nil }
-            let sentences = clean.map { $0.hasSuffix(".") || $0.hasSuffix("!") || $0.hasSuffix("?") ? $0 : $0 + "." }
-            return label + " " + sentences.joined(separator: " ")
-        }
-        let parts: [String?] = [
-            d.narrative,
-            speakList("Here's what you did well:", d.strengths),
-            speakList("Now, the clinical decisions to review:", d.mistakes),
-            speakList("And here's what you missed:", d.missed),
-        ]
-        return Self.dedupeSentences(parts.compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " "))
     }
 
     /// Collapse consecutive duplicate sentences (case-insensitive) — guards against
@@ -809,22 +711,6 @@ final class SimulatorStore: ObservableObject {
             out.append(s); seenAdjacent = n
         }
         return out.joined(separator: " ")
-    }
-
-    /// Play (or stop) Dr. Vix reading the debrief aloud, on demand.
-    func toggleDebriefAudio() async {
-        if debriefSpeaking { cascade.stop(); debriefSpeaking = false; return }
-        let text = spokenDebrief
-        guard !text.isEmpty else { return }
-        debriefSpeaking = true
-        if let resp = await turn(["action": ["type": "speak", "text": text]]),
-           let audio = resp["audio"] as? [String: Any],
-           let b64 = audio["base64"] as? String, let data = Data(base64Encoded: b64) {
-            cascade.onPlaybackFinished = { [weak self] in self?.debriefSpeaking = false }
-            cascade.playStandalone(data)
-        } else {
-            debriefSpeaking = false
-        }
     }
 
     func finish() async {

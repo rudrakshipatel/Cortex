@@ -178,30 +178,6 @@ private struct BubbleTail: Shape {
     }
 }
 
-/// A delayed scale + fade "pop in" used by the walkthrough reveals.
-private struct PopIn: ViewModifier {
-    var delay: Double = 0
-    var fromScale: CGFloat = 0.6
-    @State private var shown = false
-    func body(content: Content) -> some View {
-        content
-            .scaleEffect(shown ? 1 : fromScale)
-            .opacity(shown ? 1 : 0)
-            .onAppear {
-                DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
-                    Feedback.accent(.selection)
-                    withAnimation(.spring(response: 0.45, dampingFraction: 0.62)) { shown = true }
-                }
-            }
-    }
-}
-
-private extension View {
-    func popIn(delay: Double = 0, fromScale: CGFloat = 0.6) -> some View {
-        modifier(PopIn(delay: delay, fromScale: fromScale))
-    }
-}
-
 // MARK: - 3b. Email sign-in (6-digit code)
 
 struct EmailSignInSheet: View {

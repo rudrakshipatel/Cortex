@@ -239,17 +239,6 @@ final class SimCascadeVoice: NSObject, AVAudioPlayerDelegate {
         }
     }
 
-    /// Play an audio clip OUTSIDE the record→reply cascade (e.g. Dr. Vix reading the
-    /// debrief). Unlike `play`, there is no preceding `startRecording` to configure
-    /// the audio session, so we activate a playback session (routed to the speaker,
-    /// audible even on silent mode) first — otherwise AVAudioPlayer plays silently.
-    func playStandalone(_ data: Data) {
-        let session = AVAudioSession.sharedInstance()
-        try? session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
-        try? session.setActive(true)
-        play(data)
-    }
-
     // MARK: Streamed clip queue (play sentence-by-sentence as audio arrives)
 
     private var playQueue: [Data] = []

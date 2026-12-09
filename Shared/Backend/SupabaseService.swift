@@ -410,16 +410,6 @@ final class SupabaseService: ObservableObject {
         return (GradeResult(score: score, earnedXP: xp, earnedCoins: coins, fullCase: graded), nil)
     }
 
-    // MARK: - Global leaderboard
-    /// One ranked row from the leaderboard.
-    struct LeaderRow: Decodable, Identifiable {
-        let rank: Int
-        let player_id: String
-        let username: String
-        let xp: Int
-        var id: String { player_id }
-    }
-
     /// Report this player's lifetime XP (upsert). No-ops when not configured.
     func submitScore(playerId: String, username: String, xp: Int) async {
         guard isConfigured else { return }
@@ -427,16 +417,6 @@ final class SupabaseService: ObservableObject {
             "p_player": playerId, "p_username": username, "p_xp": xp,
         ])
         _ = try? await send(method: "POST", path: "rest/v1/rpc/submit_score", body: body)
-    }
-
-    /// Fetch the global ranking (top `limit` plus the caller's own row).
-    func fetchLeaderboard(playerId: String, limit: Int = 50) async -> [LeaderRow] {
-        guard isConfigured,
-              let body = try? JSONSerialization.data(withJSONObject: ["p_player": playerId, "p_limit": limit]),
-              let (data, _) = try? await send(method: "POST", path: "rest/v1/rpc/get_leaderboard", body: body),
-              let rows = try? JSONDecoder().decode([LeaderRow].self, from: data)
-        else { return [] }
-        return rows
     }
 
     // MARK: - Weekly leagues (real players, rooms of ≤30)
@@ -1104,52 +1084,6 @@ final class SupabaseService: ObservableObject {
             return (id, o["intro"] as? [String: Any], false, nil)
         }
         return (nil, nil, false, r.error ?? "Couldn't start the encounter.")
-    }
-
-    func simSetPhase(encounterId: String, phase: String) async {
-        _ = await simRPC("sim_set_phase", ["p_encounter": encounterId, "p_phase": phase])
-    }
-
-    /// Examine one system — returns the predetermined findings (String or object).
-    func simExam(encounterId: String, system: String) async -> (findings: Any?, error: String?) {
-        let r = await simRPC("sim_perform_exam", ["p_encounter": encounterId, "p_system": system])
-        if let data = r.data, let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-            return (o["findings"], nil)
-        }
-        return (nil, r.error ?? "Couldn't perform the examination.")
-    }
-
-    func simInvestigation(encounterId: String, key: String) async -> (result: Any?, error: String?) {
-        let r = await simRPC("sim_order_investigation", ["p_encounter": encounterId, "p_key": key])
-        if let data = r.data, let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-            return (o["result"], nil)
-        }
-        return (nil, r.error ?? "Couldn't order the investigation.")
-    }
-
-    func simDiagnosis(encounterId: String, choice: String) async -> (correct: Bool?, error: String?) {
-        let r = await simRPC("sim_submit_diagnosis", ["p_encounter": encounterId, "p_choice": choice])
-        if let data = r.data, let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-            return (o["correct"] as? Bool, nil)
-        }
-        return (nil, r.error ?? "Couldn't submit the diagnosis.")
-    }
-
-    func simTreatment(encounterId: String, choice: String) async -> (appropriate: Bool?, harmful: Bool?, error: String?) {
-        let r = await simRPC("sim_submit_treatment", ["p_encounter": encounterId, "p_choice": choice])
-        if let data = r.data, let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-            return (o["appropriate"] as? Bool, o["harmful"] as? Bool, nil)
-        }
-        return (nil, nil, r.error ?? "Couldn't submit the treatment.")
-    }
-
-    /// Deterministic server-side grade (never client-computed).
-    func simGrade(encounterId: String) async -> (score: [String: Any]?, error: String?) {
-        let r = await simRPC("grade_simulator_encounter", ["p_encounter": encounterId])
-        if let data = r.data, let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-            return (o, nil)
-        }
-        return (nil, r.error ?? "Couldn't score the encounter.")
     }
 
     /// Generate a small, illustrative image for an imaging result (X-ray/CT/etc.).

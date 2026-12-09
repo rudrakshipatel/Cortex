@@ -78,13 +78,6 @@ enum Seed {
         xpReward: 22
     )
 
-    // MARK: Departments shown in Practice
-    //
-    // No default cases ship with the app — Clinical mode is
-    // populated entirely from admin-uploaded / server-synced content
-    // (see ContentStore). Kept as an empty list so the views still compile.
-    static let departments: [Department] = []
-
     // MARK: Skill ranks (one per 10 levels: 1–10, 11–20, … up to 71–80+)
     static let skillRanks: [SkillRank] = [
         SkillRank(name: "Medical Student",  subtitle: "Every expert was once here.",             icon: "graduationcap.fill",  color: CX.tomato),

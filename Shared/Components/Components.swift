@@ -36,12 +36,11 @@ struct CXButton: View {
 }
 
 /// The Curion call-to-action: a full-width solid pill. Pressing gives a quick
-/// springy squash plus a settling shadow. (`lip`/`depth`/`corner` are kept for
+/// springy squash plus a settling shadow. (`lip`/`corner` are kept for
 /// call-site compatibility.) A legacy orange face renders as solid ink.
 struct PushButtonStyle: PrimitiveButtonStyle {
     var face: Color
     var lip: Color
-    var depth: CGFloat = 5
     var corner: CGFloat = 16
     var outlined = false
 

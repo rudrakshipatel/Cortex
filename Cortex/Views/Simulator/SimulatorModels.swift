@@ -137,54 +137,6 @@ struct SimCase: Identifiable {
                                   text: chiefComplaint + " " + title, seed: id)
     }
 
-    /// A specialty / body-system icon (SF Symbol) inferred from the case title and
-    /// chief complaint — e.g. a heart for a cardiac case. Falls back to a
-    /// stethoscope when nothing specific matches.
-    var specialtyIcon: String {
-        // An admin-authored specialty wins — map its name to an icon.
-        if let a = authoredSpecialty { return Self.icon(forSpecialty: a) }
-        let t = (title + " " + chiefComplaint).lowercased()
-        func any(_ ws: [String]) -> Bool { ws.contains { t.contains($0) } }
-        // Neurology (checked first so "MCA stroke" isn't mistaken for cardiac).
-        if any(["stroke", "mca", "seizure", "weakness", "aphas", "speech", "paralys",
-                "numb", "migraine", "headache", "brain", "tremor", "parkinson", "meningitis"]) {
-            return "brain.head.profile"
-        }
-        // Cardiology.
-        if any(["chest pain", "chest", "heart", "cardiac", "palpitation", "angina",
-                "arrhythm", "myocard", " mi ", "syncope"]) {
-            return "heart.fill"
-        }
-        // Respiratory.
-        if any(["breath", "cough", "wheeze", "asthma", "lung", "pneumon", "copd",
-                "respiratory", "dyspn", "haemoptysis", "hemoptysis"]) {
-            return "lungs.fill"
-        }
-        // Fluids / renal (dehydration, kidney).
-        if any(["dehydrat", "thirst", "diaper", "keep anything down", "watery stool",
-                "urine", "kidney", "renal", "puffy", "oedema", "edema", "oliguria"]) {
-            return "drop.fill"
-        }
-        // Dermatology.
-        if any(["skin", "rash", "redness", "swollen", "lesion", "itch", "blister", "hot leg"]) {
-            return "bandage.fill"
-        }
-        // Ophthalmology.
-        if any(["eye", "vision", "blurred", "sight"]) { return "eye.fill" }
-        // Endocrinology.
-        if any(["diabet", "thyroid", "glucose", "insulin", "losing weight", "weight loss", "hormone"]) {
-            return "bolt.heart.fill"
-        }
-        // Gastroenterology / hepatology.
-        if any(["stool", "diarrh", "vomit", "nausea", "abdominal", "belly", "jaundice",
-                "liver", "hepat", "stomach", "bowel"]) {
-            return "cross.case.fill"
-        }
-        // Paediatrics fallback for young patients.
-        if patientAge <= 12 || any(["child", "infant", "baby", "toddler"]) { return "figure.child" }
-        return "stethoscope"
-    }
-
     /// The one simulator case free players can play — "A Sudden Fluttering Heart"
     /// (the AFib-with-RVR case). It's a Cardiology case, so it surfaces in the
     /// first (alphabetical) specialty bucket. Everything else is Pro-only.
@@ -235,37 +187,6 @@ struct SimCase: Identifiable {
         return "General Medicine"
     }
 
-    /// The specialties the admin can assign to a case (and the buckets players see).
-    static let specialtyOptions: [String] = [
-        "Cardiology", "Neurology", "Pulmonology", "Nephrology", "Gastroenterology",
-        "Hepatology", "Endocrinology", "Dermatology", "Ophthalmology", "ENT",
-        "Haematology", "Oncology", "Rheumatology", "Infectious Diseases",
-        "Paediatrics", "Obstetrics & Gynaecology", "Psychiatry", "Orthopaedics",
-        "Urology", "Emergency Medicine", "General Surgery", "General Medicine",
-    ]
-
-    /// An SF Symbol for a specialty NAME (used when a case has an authored specialty).
-    static func icon(forSpecialty name: String) -> String {
-        switch name.lowercased() {
-        case "cardiology":                 return "heart.fill"
-        case "neurology":                  return "brain.head.profile"
-        case "pulmonology", "respiratory": return "lungs.fill"
-        case "nephrology", "urology":      return "drop.fill"
-        case "dermatology":                return "bandage.fill"
-        case "ophthalmology":              return "eye.fill"
-        case "endocrinology":              return "bolt.heart.fill"
-        case "gastroenterology", "hepatology": return "cross.case.fill"
-        case "paediatrics":                return "figure.child"
-        case "obstetrics & gynaecology":   return "figure.and.child.holdinghands"
-        case "psychiatry":                 return "brain"
-        case "orthopaedics":               return "figure.walk"
-        case "emergency medicine":         return "staroflife.fill"
-        case "haematology", "oncology":    return "drop.triangle.fill"
-        case "infectious diseases":        return "allergens"
-        case "general surgery", "ent":     return "scissors"
-        default:                           return "stethoscope"
-        }
-    }
 }
 
 /// Maps a patient's age + sex to a character portrait asset.

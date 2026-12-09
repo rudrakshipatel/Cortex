@@ -16,9 +16,7 @@ enum Sim {
     static let card    = CX.paper
     static let hair    = CX.hairline
     static let accent  = CX.tomato                 // brand / orb
-    static let accentDk = CX.orangeDark
     static let primary = CX.cta                    // primary CTA
-    static let primaryDk = Color(hex: 0x120C18)
     static let ok      = CX.olive                  // "good" vitals
     static let warn    = CX.mustard
     static let danger  = CX.red

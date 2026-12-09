@@ -108,9 +108,8 @@ struct SimEncounterView: View {
         }
         // When the case is discharged/ended, drop any open sheet so the debrief shows.
         // UI sounds never talk over a voice: muted while the patient conversation
-        // is live and while Dr. Vix reads the debrief aloud. The debrief's own
-        // pass/fail result sound still plays (the conversation has ended by then).
-        .onChange(of: store.debriefSpeaking) { _, _ in syncVoiceMute() }
+        // is live. The debrief's own pass/fail result sound still plays (the
+        // conversation has ended by then).
         .onChange(of: store.phase) { _, p in
             syncVoiceMute()
             if p == .debrief {
@@ -153,7 +152,7 @@ struct SimEncounterView: View {
 
     /// Sound mode stays quiet while a voice is playing or listening.
     private func syncVoiceMute() {
-        Feedback.voiceConversationActive = store.phase != .debrief || store.debriefSpeaking
+        Feedback.voiceConversationActive = store.phase != .debrief
     }
 
     /// Keep the Perform sheet in step with the walkthrough: open it for the

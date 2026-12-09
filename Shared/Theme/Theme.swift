@@ -40,8 +40,6 @@ enum CX {
     static let ctaSoft    = Color.dyn(0x3A2E44, 0xFFF8EF)
     /// Cream-in-light text on a `cta` fill (selected cards/pills that used cream).
     static let onCtaCream = Color.dyn(0xF8F0E7, 0x1A121E)
-    /// Accent ON a `cta` fill: mustard in light, tomato on the cream dark-mode pill.
-    static let ctaAccent  = Color.dyn(0xE3A23E, 0xC4432F)
     /// Light hairline that outlines dark tiles/bars in dark mode (clear in light).
     static let tileEdge   = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.13) : .clear })
     /// Always-dark ink, for text on bright fills (mustard tiles, notebook paper)
@@ -87,21 +85,12 @@ enum CX {
     static var appBackground: LinearGradient {
         LinearGradient(colors: [bgTop, bgBottom], startPoint: .top, endPoint: .bottom)
     }
-    static let warmTop    = bgTop
-    static let warmBottom = bgBottom
-    static var warmBackground: LinearGradient { appBackground }
     /// The primary call-to-action fill — Curion CTAs are solid ink.
     static var orangeButton: LinearGradient {
         LinearGradient(colors: [ctaSoft, cta], startPoint: .top, endPoint: .bottom)
     }
     static var tealButton: LinearGradient {
         LinearGradient(colors: [olive, tealDark], startPoint: .top, endPoint: .bottom)
-    }
-    static var goldButton: LinearGradient {
-        LinearGradient(colors: [mustard, Color(hex: 0xCF8F2C)], startPoint: .top, endPoint: .bottom)
-    }
-    static var navyBar: LinearGradient {
-        LinearGradient(colors: [inkSoft, inkFill], startPoint: .top, endPoint: .bottom)
     }
 
     // MARK: Type — high-contrast serif display over a clean sans

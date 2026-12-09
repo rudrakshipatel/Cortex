@@ -7,12 +7,6 @@ struct DailyCase: Identifiable, Codable {
     var id = UUID()
     var clinicalCase: ClinicalCase
     var date: Date
-    /// The GMT day index this case belongs to.
-    var dayKey: Int { AppState.gmtDay(date) }
-    var dateLabel: String {
-        let f = DateFormatter(); f.timeZone = TimeZone(identifier: "GMT"); f.dateFormat = "EEE, MMM d, yyyy"
-        return f.string(from: date)
-    }
 }
 
 // MARK: - Content store (local JSON persistence)
@@ -37,11 +31,6 @@ final class ContentStore: ObservableObject {
     /// Mirror the server's MCQs exactly (call only after a successful fetch).
     func setServerMCQs(_ fresh: [MCQ]) { mcqs = fresh; save() }
 
-    /// The case scheduled for a given GMT day, if any.
-    func dailyCase(forDay day: Int) -> ClinicalCase? {
-        dailyCases.first { $0.dayKey == day }?.clinicalCase
-    }
-
     /// Find a case by its **server** id — the id a shared link carries. Searches
     /// everything already downloaded (clinical and daily); returns nil if this
     /// device hasn't got that case yet, so the caller can fetch it.
@@ -61,11 +50,9 @@ final class ContentStore: ObservableObject {
 
     // MARK: Mutations
     func addClinical(_ c: ClinicalCase) { clinicalCases.insert(c, at: 0); save() }
-    func deleteClinical(_ c: ClinicalCase) { clinicalCases.removeAll { $0.id == c.id }; save() }
     func updateClinical(_ c: ClinicalCase) { if let i = clinicalCases.firstIndex(where: { $0.id == c.id }) { clinicalCases[i] = c; save() } }
 
     func addDaily(_ d: DailyCase) { dailyCases.insert(d, at: 0); save() }
-    func deleteDaily(_ d: DailyCase) { dailyCases.removeAll { $0.id == d.id }; save() }
     func updateDaily(_ d: DailyCase) { if let i = dailyCases.firstIndex(where: { $0.id == d.id }) { dailyCases[i] = d; save() } }
 
     // MARK: Server sync (authoritative)

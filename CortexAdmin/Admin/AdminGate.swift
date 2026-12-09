@@ -66,8 +66,6 @@ enum AdminAccess {
 
     // MARK: Lockout
 
-    static var isLockedOut: Bool { lockoutRemaining > 0 }
-
     /// Seconds remaining on the current lockout (0 if not locked).
     static var lockoutRemaining: Int {
         let until = UserDefaults.standard.double(forKey: lockKey)

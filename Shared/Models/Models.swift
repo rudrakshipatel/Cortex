@@ -541,8 +541,6 @@ final class AppState: ObservableObject {
         let start = cal.startOfDay(for: date)
         return Int(start.timeIntervalSince1970 / 86_400)
     }
-    /// Back-compat alias used around the app.
-    nonisolated static func epochDay(_ date: Date = Date()) -> Int { gmtDay(date) }
 
     /// League week index (Mon-anchored, GMT). Leagues reset each week.
     nonisolated static func gmtWeek(_ date: Date = Date()) -> Int {
@@ -550,14 +548,6 @@ final class AppState: ObservableObject {
         return (gmtDay(date) + 4) / 7
     }
 
-    /// A monotonic month index (year*12 + month) in GMT — for the monthly
-    /// simulator cap rollover.
-    nonisolated static func gmtMonth(_ date: Date = Date()) -> Int {
-        var cal = Calendar(identifier: .gregorian)
-        cal.timeZone = TimeZone(identifier: "GMT")!
-        let c = cal.dateComponents([.year, .month], from: date)
-        return (c.year ?? 1970) * 12 + (c.month ?? 1)
-    }
     /// Whole days remaining in the current league week (for "resets in N days").
     var leagueDaysLeft: Int {
         let dayInWeek = (Self.gmtDay() + 4) % 7      // 0 = Monday … 6 = Sunday
@@ -601,12 +591,7 @@ final class AppState: ObservableObject {
         lastEnergyDate = now
     }
 
-    // MARK: Daily Case
-    /// The GMT day index for "today".
-    var todayKey: Int { Self.gmtDay() }
-    var solvedTodaysDaily: Bool { solvedDailyDays.contains(todayKey) }
     func solvedDaily(day: Int) -> Bool { solvedDailyDays.contains(day) }
-    func markDailySolved(day: Int) { solvedDailyDays.insert(day) }
 
     // MARK: Solved cases (per-case, by id)
     func isCaseSolved(_ id: UUID) -> Bool { solvedCaseIDs.contains(id.uuidString) }
@@ -681,37 +666,8 @@ final class AppState: ObservableObject {
     /// Cumulative solve totals to earn each trophy. The card chips show this as
     /// three segments — Bronze: first 10, Silver: next 50 (→60), Gold: next 100 (→160).
     static let bronzeMastery = 10, silverMastery = 60, goldMastery = 160
-    /// Segment sizes shown on the per-specialty progress chips.
-    static let bronzeSegment = 10, silverSegment = 50, goldSegment = 100
     /// Coins paid once when a specialty reaches each mastery trophy tier.
     static let bronzeTrophyReward = 500, silverTrophyReward = 1000, goldTrophyReward = 1000
-
-    /// Highest mastery trophy reached in a specialty: 3 = Gold, 2 = Silver, 1 = Bronze, 0 = none.
-    func masteryTier(_ specialty: String) -> Int {
-        let n = specialtySolved[specialty] ?? 0
-        if n >= Self.goldMastery   { return 3 }
-        if n >= Self.silverMastery { return 2 }
-        if n >= Self.bronzeMastery { return 1 }
-        return 0
-    }
-    func solvedCount(in specialty: String) -> Int { specialtySolved[specialty] ?? 0 }
-
-    /// Specialties the player has made progress in, sorted by most solved.
-    var specialtiesByProgress: [String] {
-        specialtySolved.keys.sorted { (specialtySolved[$0] ?? 0) > (specialtySolved[$1] ?? 0) }
-    }
-
-    /// How many specialties sit at each mastery trophy tier (by their highest tier).
-    var masteryCounts: (gold: Int, silver: Int, bronze: Int) {
-        var g = 0, s = 0, b = 0
-        for sp in specialtySolved.keys {
-            switch masteryTier(sp) { case 3: g += 1; case 2: s += 1; case 1: b += 1; default: break }
-        }
-        return (g, s, b)
-    }
-
-    /// True once the user has already completed a case today.
-    var playedToday: Bool { lastActiveEpochDay == Self.gmtDay() }
 
     /// Record that the user was active today. Advances the streak on a
     /// consecutive day; a Streak Freeze covers each missed day, otherwise the
@@ -752,56 +708,6 @@ final class AppState: ObservableObject {
     func surfaceQueuedSetback() {
         queuedStreakLoss = nil
     }
-
-    // MARK: Shop
-    nonisolated static let streakFreezeCost = 1000       // per Streak Freeze
-    nonisolated static let xpPackAmount = 50             // XP granted per XP pack
-    nonisolated static let xpPackCost = 1000             // coin cost of one XP pack
-
-    /// Buy `count` Streak Freezes with coins. Returns false if too few coins.
-    @discardableResult
-    func buyStreakFreeze(count: Int = 1) -> Bool {
-        let cost = Self.streakFreezeCost * count
-        guard count > 0, coins >= cost else { return false }
-        coins -= cost
-        streakFreezes += count
-        return true
-    }
-
-    /// Buy one XP pack (adds `xpPackAmount` XP) with coins. Returns false if too few coins.
-    @discardableResult
-    func buyXP() -> Bool {
-        guard coins >= Self.xpPackCost else { return false }
-        coins -= Self.xpPackCost
-        award(xp: Self.xpPackAmount)
-        return true
-    }
-
-    // MARK: Energy economy
-    // Energy is spent *after* a case, scaled to how well it was solved: a perfect
-    // 100-XP solve costs the least (5), a 0-XP attempt costs the most (15). The
-    // cost falls linearly by 1 for every 10 XP earned.
-    static let maxEnergyCost = 15   // earning 0 XP
-    static let minEnergyCost = 5    // earning a perfect 100 XP
-
-    /// Energy spent for a case, by the XP earned (0 → 15, 10 → 14, … 90 → 6, 100 → 5).
-    static func energyCost(forXP xp: Int) -> Int {
-        let cost = maxEnergyCost - Int((Double(xp) / 10.0).rounded())
-        return Swift.min(maxEnergyCost, Swift.max(minEnergyCost, cost))
-    }
-
-    /// Energy a practice/clinical case costs. Free players pay 25 (4 per full
-    /// bar → ~4 practice cases a day). Pro players pay nothing — practice is
-    /// unlimited.
-    static let randomCaseEnergyCost = 25.0
-    static let proCaseEnergyCost = 0.0
-    var randomCaseCost: Double { isPro ? Self.proCaseEnergyCost : Self.randomCaseEnergyCost }
-
-    /// Energy a simulator case costs. Only Pro plays the full catalogue: 16.5
-    /// each (6 per full bar → ~6 simulator cases a day). Free players get the one
-    /// free simulator case at no energy cost.
-    static let proSimEnergyCost = 16.5
-    var simCaseCost: Double { isPro ? Self.proSimEnergyCost : 0 }
 
     /// Pro's weekly simulator ceiling — at most 30 simulator cases per week.
     /// Applies only while Credits are switched OFF server-side
@@ -861,22 +767,6 @@ final class AppState: ObservableObject {
         isPro || (isFree && !freeSimCaseUsed)
     }
 
-    /// A short human label for an energy amount — drops a trailing ".0".
-    static func energyText(_ v: Double) -> String {
-        let s = String(format: "%.1f", v)
-        return s.hasSuffix(".0") ? String(s.dropLast(2)) : s
-    }
-
-    func canAfford(life cost: Double) -> Bool { life >= cost }
-    /// Spend energy after a case, never dropping below zero. Banks any pending
-    /// regen first, then starts the regen clock if this drops us below full.
-    func spendEnergy(_ cost: Double) {
-        regenerateEnergy()
-        let wasFull = life >= Self.maxLife
-        life = Swift.max(0, life - cost)
-        if wasFull && life < Self.maxLife { lastEnergyDate = Date() }
-    }
-
     // MARK: Level & skill (XP-based progression)
     /// Player level, starting at 1. Advancing from level L → L+1 costs L×100 XP.
     var level: Int { Self.level(forXP: lifetimeXP) }
@@ -926,9 +816,6 @@ final class AppState: ObservableObject {
         // Record this case's trophy on its Practice card, keeping the best tier.
         caseTrophies[id.uuidString] = Swift.max(caseTrophies[id.uuidString] ?? 0, tier)
     }
-
-    /// The best trophy tier earned for a case (1 bronze … 3 gold), or nil if unsolved.
-    func caseTrophyTier(_ id: UUID) -> Int? { caseTrophies[id.uuidString] }
 
     /// Record that a case was finished (any outcome). Drives league qualification.
     func recordCaseFinished() {
