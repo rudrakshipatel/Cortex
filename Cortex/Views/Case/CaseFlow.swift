@@ -16,7 +16,6 @@ struct CaseFlow: View {
     @StateObject private var session: CaseSession
     @ObservedObject private var speech = SpeechManager.shared
     @State private var step: Step = .info
-    @State private var showStreak = false
     @State private var showHistory = false
     @State private var showResults = false
     @State private var recorded = false   // ensures grading is kicked off exactly once
@@ -74,9 +73,6 @@ struct CaseFlow: View {
         }
         .sheet(isPresented: $showResults) {
             ReviewSheet(title: "Test Results") { ResultsReview(ordered: session.tray) }
-        }
-        .fullScreenCover(isPresented: $showStreak) {
-            CaseRewardCover { finishReward() }
         }
         // After every case, free users see the Go Pro screen; dismissing it
         // (subscribe or "No thanks") returns them to where they came from.
@@ -246,21 +242,14 @@ struct CaseFlow: View {
         onFinish?(session.solved)
     }
 
-    /// "Continue" on the outcome — result is already recorded; show the celebration.
+    /// "Continue" on the outcome — the result is already recorded. There's no
+    /// league / streak screen: Pro users go straight back; free users get the
+    /// Go Pro screen first, then return when they dismiss it.
     private func finish() {
-        // Onboarding: no reward cover / Pro upsell — hand straight back to the flow.
+        // Onboarding: no Pro upsell — hand straight back to the flow.
         if onboarding { onboardingContinue?(); return }
         recordOutcome()
-        showStreak = true
-    }
-
-    /// The reward celebration finished. Pro users go straight back; free users
-    /// get the Go Pro screen first, then return when they dismiss it.
-    private func finishReward() {
-        showStreak = false
-        guard !app.isPro else { dismiss(); return }
-        // Let the reward cover finish dismissing before presenting the sheet.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { showProUpsell = true }
+        if app.isPro { dismiss() } else { showProUpsell = true }
     }
 }
 
@@ -1567,102 +1556,6 @@ private struct CaseReviewCard: View {
             }
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
-}
-
-// MARK: - Post-case celebration (league rank → streak flame → coins earned)
-private struct CaseRewardCover: View {
-    var onDone: () -> Void
-    @EnvironmentObject var app: AppState
-
-    /// The player's current weekly league room (real players), loaded on appear.
-    @State private var board: [LeagueEntry] = []
-    private var myIndex: Int { board.firstIndex { $0.isYou } ?? 0 }
-
-    /// A fallback "you" row used until the real room loads (or if offline).
-    private var youEntry: LeagueEntry {
-        var e = LeagueEntry(name: app.displayName, weeklyXP: app.weeklyXP,
-                            totalXP: app.lifetimeXP, trophies: app.gold, isYou: true)
-        e.rank = 1
-        return e
-    }
-
-    /// Report this week's score, then pull the real league room to show the rank.
-    private func loadLeague() async {
-        let week = AppState.gmtWeek()
-        await SupabaseService.shared.reportLeague(
-            week: week, kind: app.league.name, weeklyXP: app.weeklyXP,
-            totalXP: app.lifetimeXP, trophies: app.gold, username: app.displayName)
-        let members = await SupabaseService.shared.fetchLeague(week: week)
-        board = Seed.leagueEntries(from: members, youId: SupabaseService.shared.userId)
-    }
-
-    var body: some View {
-        AppBackground {
-            rankPage
-        }
-        .task { await loadLeague() }
-    }
-
-    // Page 0 — weekly league position (matches the video's "Rank up complete").
-    private var rankPage: some View {
-        let me = board.indices.contains(myIndex) ? board[myIndex] : youEntry
-        let below = myIndex + 1 < board.count ? board[myIndex + 1] : nil
-        let zones = LeagueZones(size: board.count)
-        return VStack(spacing: 16) {
-            Spacer(minLength: 8)
-            VixClip(anim: .confetti, size: 150, fallback: .cheer).bounceIn()
-            VStack(spacing: 10) {
-                rankRow(me, highlighted: true).bounceIn()
-                if let below { rankRow(below, highlighted: false) }
-            }
-            Spacer(minLength: 8)
-            Text(zones.isPromotion(rank: me.rank) ? "You're in the promotion zone!" : "Climbing the league")
-                .font(CX.title(26)).foregroundStyle(CX.navy).multilineTextAlignment(.center)
-            Text("Current position #\(me.rank)").font(CX.heading(18)).foregroundStyle(CX.navySoft)
-            CXCard {
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack(alignment: .top, spacing: 12) {
-                        VStack(alignment: .leading, spacing: 10) {
-                            ruleLine("Each league room holds up to \(Seed.leagueSize) players. Your rank is based on the score you earn from cases.")
-                            ruleLine(zones.movesPlayers
-                                     ? "Every Monday, the top \(zones.promote) are promoted, the middle \(zones.stay) stay, and the bottom \(zones.demote) are demoted."
-                                     : "Every Monday, the top third are promoted, the middle third stay, and the bottom third are demoted — once the room has at least \(Seed.leagueMinPlayers) players.")
-                        }
-                        VixClip(anim: .tail, size: 76, fallback: .idea)
-                    }
-                }
-            }
-            Spacer(minLength: 8)
-            CXButton(title: "I'll take the next case") { onDone() }
-        }
-        .padding(.horizontal, 20).padding(.bottom, 24)
-        .overlay(alignment: .top) { ConfettiBurst().padding(.top, 30) }
-    }
-
-    private func rankRow(_ e: LeagueEntry, highlighted: Bool) -> some View {
-        HStack(spacing: 12) {
-            Text("\(e.rank)").font(CX.heading(18)).foregroundStyle(CX.navy).frame(width: 28)
-            ZStack {
-                Circle().fill((highlighted ? CX.orange : CX.teal).opacity(0.18)).frame(width: 38, height: 38)
-                Image(systemName: "pawprint.fill").font(.system(size: 18)).foregroundStyle(highlighted ? CX.orange : CX.teal)
-            }
-            Text(e.name).font(CX.heading(16)).foregroundStyle(CX.navy).lineLimit(1)
-            Spacer()
-            Text("\(e.weeklyXP)").font(CX.heading(17)).foregroundStyle(CX.teal)
-        }
-        .padding(14)
-        .background(CX.paper, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
-            .stroke(highlighted ? CX.orange : CX.hairline, lineWidth: highlighted ? 2.5 : 1.5))
-    }
-
-    private func ruleLine(_ t: String) -> some View {
-        HStack(alignment: .top, spacing: 8) {
-            Image(systemName: "checkmark.circle.fill").foregroundStyle(CX.teal)
-            Text(t).font(CX.body(14)).foregroundStyle(CX.navySoft).fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
 }
 
 // MARK: - Review sheets (slide up from the bottom for reference)
