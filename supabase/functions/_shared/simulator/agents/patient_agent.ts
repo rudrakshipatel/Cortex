@@ -14,6 +14,7 @@
 
 import type { SimulationEngine, PatientKnowledge } from "../engine.ts";
 import type { ChatMessage } from "../model_router.ts";
+import { parentHistorian } from "../historian.ts";
 
 export interface PatientTurn {
   /** "doctor" = the student, "patient" = a previous patient reply. */
@@ -168,12 +169,9 @@ function buildSystemPrompt(k: PatientKnowledge): string {
     "unable to speak", "non-verbal", "nonverbal", "aphas", "found down", "found collapsed",
     "brought in unconscious", "unarousable"].some((w) => complaint.includes(w));
   const speaksForOther = youngChild || cannotSpeak;
-  // Only a named father overrides the default mother. "son"/"daughter" describe the
-  // child, never the speaker, so they must not sway the parent's gender.
-  const father = (complaint.includes("father") || complaint.includes(" dad ") ||
-    complaint.includes("his dad") || complaint.includes("her dad") || complaint.includes("papa")) &&
-    !complaint.includes("mother") && !complaint.includes("mum") && !complaint.includes("mom");
-  const parentWord = father ? "father" : "mother";
+  // Which parent: the one the case says brought the child / gives the history
+  // (historian.ts — the same rule picks the parent's voice), else the mother.
+  const parentWord = parentHistorian(k.presentingComplaint ?? "");
   const childWord = (k.demographics.sex ?? "").toLowerCase().startsWith("m") ? "son"
     : (k.demographics.sex ?? "").toLowerCase().startsWith("f") ? "daughter" : "child";
   const patientPronoun = (k.demographics.sex ?? "").toLowerCase().startsWith("m") ? "he"

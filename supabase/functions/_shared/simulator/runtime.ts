@@ -21,6 +21,7 @@ import { createPatientState, type PatientState, type VitalSigns, type ExamFindin
 import type { SimEvent } from "./events.ts";
 import type { CaseTruth } from "./deterministic.ts";
 import { extractClinicalScores } from "./scores.ts";
+import { parentHistorian } from "./historian.ts";
 import { caseRubricFromStored, type CaseRubric } from "./scoring.ts";
 
 type Env = (k: string) => string | undefined;
@@ -59,6 +60,37 @@ export function buildRouter(env: Env = denoEnv, onCall?: (log: ModelCallLog) => 
   return new ModelRouter(defaultRoleConfig(env), buildProviderRegistry(env), onCall);
 }
 
+/** ElevenLabs premade voice ids by gender (from the ElevenLabs voice list), used
+ *  only to keep a mis-filed id out of the wrong pool. */
+const KNOWN_FEMALE_VOICES = new Set([
+  "hpp4J3VqNfWAUOO0d1Us", // Bella
+  "EXAVITQu4vr4xnSDxMaL", // Sarah
+  "FGY2WhTYpPnrIDTdsKH5", // Laura
+  "Xb7hH8MSUJpSbSDYk0k2", // Alice
+  "XrExE9yKIg1WjnnlVkGX", // Matilda
+  "cgSgspJ2msm6clMCkdW9", // Jessica
+  "pFZP5JQG7iQjIQuC4Bku", // Lily
+  "9BWtsMINqrJLrRacOk9x", // Aria
+  "XB0fDUnXU5powFXDhCwa", // Charlotte
+  "21m00Tcm4TlvDq8ikWAM", // Rachel
+]);
+const KNOWN_MALE_VOICES = new Set([
+  "CwhRBWXzGAHq8TQ4Fs17", // Roger
+  "IKne3meq5aSn9XLyUdCD", // Charlie
+  "JBFqnCBsd6RMkjVDRZzb", // George
+  "N2lVS1w4EtoT3dr4eOWO", // Callum
+  "SOYHLrjzK2X1ezoPC6cr", // Harry
+  "TX3LPaxmHKxFdv7VOQHJ", // Liam
+  "bIHbv24MWmeRgasZH58o", // Will
+  "cjVigY5qzO86Huf0OWal", // Eric
+  "iP95p4xoKVk53GoZ742B", // Chris
+  "nPczCjzI2devNBz1zQrb", // Brian
+  "onwK4e9ZLuTAKqWW03F9", // Daniel
+  "pNInz6obpgDQGcFmaJgB", // Adam
+  "pqHfZKP75CvOlQylNhV4", // Bill
+  "7XkX76XEW6r4fDrg7o7e", // David
+]);
+
 /** Choose a sex/age-appropriate TTS voice from env-configured pools so different
  *  patients get different voices. Pools are comma-separated voice ids:
  *    SIM_TTS_VOICES_MALE, SIM_TTS_VOICES_FEMALE, SIM_TTS_VOICES_CHILD
@@ -72,8 +104,10 @@ export function pickPatientVoice(
   env: Env = denoEnv,
 ): string | undefined {
   const parse = (k: string) => (env(k) ?? "").split(",").map((s) => s.trim()).filter(Boolean);
-  const male = parse("SIM_TTS_VOICES_MALE");
-  const female = parse("SIM_TTS_VOICES_FEMALE");
+  // Guard against a mis-filed voice: a known female voice is never used for a man
+  // and a known male voice never for a woman, whatever the env lists say.
+  const male = parse("SIM_TTS_VOICES_MALE").filter((v) => !KNOWN_FEMALE_VOICES.has(v));
+  const female = parse("SIM_TTS_VOICES_FEMALE").filter((v) => !KNOWN_MALE_VOICES.has(v));
   const child = parse("SIM_TTS_VOICES_CHILD");
 
   // Normalise the sex so a male patient never slips into the mixed pool (and so
@@ -112,11 +146,9 @@ export function presenterIdentity(state: PatientState): { sex?: string; age?: nu
   if (!youngChild && !cannotSpeak) return { sex: state.demographics?.sex, age };
 
   if (youngChild) {
-    // The historian is a PARENT. Only a named father overrides the default mother —
-    // words like "son"/"daughter" describe the CHILD, never the speaker.
-    const father = ["father", " dad ", "papa", "his dad", "her dad"].some((w) => t.includes(w)) &&
-      !["mother", "mum", "mom"].some((w) => t.includes(w));
-    return { sex: father ? "male" : "female", age: 38 };
+    // The historian is a PARENT: whichever one the case says brought the child /
+    // is giving the history (see historian.ts), else the mother.
+    return { sex: parentHistorian(state.presentingComplaint ?? "") === "father" ? "male" : "female", age: 38 };
   }
   // An adult who can't give their own history → an accompanying relative. Infer the
   // relative's gender only from an unambiguous spouse word, else leave it generic.

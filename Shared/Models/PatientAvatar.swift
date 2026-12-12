@@ -46,16 +46,47 @@ enum PatientAvatar {
         guard youngChild || cannotSpeak else { return .patient }
 
         if youngChild {
-            // The historian is a PARENT. Only a named father overrides the default
-            // mother. "son"/"daughter" describe the CHILD, never the speaker.
-            let father = ["father", " dad ", "papa", "his dad", "her dad"].contains { t.contains($0) } &&
-                !["mother", "mum", "mom"].contains { t.contains($0) }
-            return father ? .father : .mother
+            // The historian is a PARENT: whichever one the case says brought the
+            // child / gives the history, else the mother. Same rule as the server's
+            // historian.ts, which picks the parent's voice — keep them in step.
+            return parentIsFather(t) ? .father : .mother
         }
         // An adult who can't give their own history → an accompanying relative.
         let wife = t.contains("wife"), husband = t.contains("husband")
         if wife && !husband { return .mother }     // reuse the adult-woman pool
         if husband && !wife { return .father }      // reuse the adult-man pool
         return .relative
+    }
+
+    // MARK: Which parent (mirror of supabase/functions/_shared/simulator/historian.ts)
+
+    private static let mother = "(?:grand|step)?(?:mother|mum|mom|mummy|mommy|mama)"
+    private static let father = "(?:grand|step)?(?:father|dad|daddy|papa)"
+    private static let possessive = "(?:his|her|their|the|a|an|its|my)?\\s*(?:single\\s+|worried\\s+|anxious\\s+|young\\s+)?"
+    private static let arrive = "(?:brought|accompanied|carried|presented|presents|comes|came|arrives|arrived|attends|attended|seen|escorted|rushed|taken)"
+    private static let speak = "(?:reports?|says|said|states?|stated|notes?|noted|noticed|explains?|explained|describes?|described|is\\s+(?:worried|concerned|anxious)|was\\s+(?:worried|concerned)|brings|brought|gives|gave|provides|tells|told|recalls|mentions|complains)"
+
+    private static func matches(_ pattern: String, _ t: String) -> Bool {
+        t.range(of: pattern, options: .regularExpression) != nil
+    }
+
+    /// An explicit "brought in by her father" / "the mother reports" / "according to
+    /// the dad" / "history given by the mother" phrase for this parent.
+    private static func explicitly(_ who: String, _ t: String) -> Bool {
+        [
+            "\\b\(arrive)(?:\\s+(?:in|along|here|to\\s+\\w+))?\\s+(?:by|with)\\s+\(possessive)\(who)\\b",
+            "\\b\(who)\\s+\(speak)\\b",
+            "\\b(?:per|according\\s+to)\\s+\(possessive)\(who)\\b",
+            "\\bhistory\\s+(?:is\\s+)?(?:given|provided|obtained|taken)\\s+(?:by|from)\\s+\(possessive)\(who)\\b",
+        ].contains { matches($0, t) }
+    }
+
+    /// True when the father (not the mother) gives a young child's history.
+    static func parentIsFather(_ text: String) -> Bool {
+        let t = " " + text.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ") + " "
+        let m = explicitly(mother, t), f = explicitly(father, t)
+        if f && !m { return true }
+        if m && !f { return false }
+        return matches("\\b\(father)\\b", t) && !matches("\\b\(mother)\\b", t)
     }
 }
