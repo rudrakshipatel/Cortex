@@ -64,7 +64,11 @@ enum FeedbackEvent: Equatable {
 enum FeedbackMode: String, CaseIterable, Identifiable {
     // `haptics` keeps the stored value "vibration" so the choice people already
     // made survives the rename.
-    case sound, haptics = "vibration", off
+    // SOUND MODE DISABLED (2026-12-12): sounds are being re-recorded. To bring it
+    // back, uncomment `sound` here, its label below, and the two `case .sound:`
+    // branches in `Feedback.play` / `Feedback.wheelTick`. A saved "sound" choice
+    // falls back to the default (Vibration) while it's off.
+    case /* sound, */ haptics = "vibration", off
 
     /// The single persisted source of truth (UserDefaults / @AppStorage).
     static let storageKey = "cx.feedbackMode"
@@ -73,7 +77,7 @@ enum FeedbackMode: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var label: String {
         switch self {
-        case .sound: return "Sound"
+        // case .sound: return "Sound"   // SOUND MODE DISABLED
         case .haptics: return "Vibration"
         case .off: return "Off"
         }
@@ -116,13 +120,14 @@ enum Feedback {
         case .haptics:
             debugLog("\(event) → haptic")
             Haptics.play(event)
-        case .sound:
-            guard !voiceConversationActive else {
-                debugLog("\(event) → sound muted (Simulator voice on screen)")
-                return
-            }
-            debugLog("\(event) → sound \(event.soundFile)")
-            Sounds.play(event.soundFile)
+        // SOUND MODE DISABLED (see FeedbackMode)
+        // case .sound:
+        //     guard !voiceConversationActive else {
+        //         debugLog("\(event) → sound muted (Simulator voice on screen)")
+        //         return
+        //     }
+        //     debugLog("\(event) → sound \(event.soundFile)")
+        //     Sounds.play(event.soundFile)
         case .off:
             break
         }
@@ -143,9 +148,10 @@ enum Feedback {
         switch mode {
         case .haptics:
             Haptics.accent(.selection)
-        case .sound:
-            guard !voiceConversationActive else { return }
-            Sounds.playWheelClick()
+        // SOUND MODE DISABLED (see FeedbackMode)
+        // case .sound:
+        //     guard !voiceConversationActive else { return }
+        //     Sounds.playWheelClick()
         case .off:
             return
         }
