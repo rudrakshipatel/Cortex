@@ -21,6 +21,10 @@ schema in the correct order:
 | Profiles | per-account cloud-synced game state (XP, coins, streak…) |
 | Leagues | real weekly leagues, rooms of ≤30 (`report_league`, `get_league`) |
 
+**Optional — ASO Intelligence (admin-only App Store position tracker):** run
+[`aso.sql`](aso.sql), deploy `functions/aso-check` with `--no-verify-jwt`, then run
+[`aso_cron.sql`](aso_cron.sql). Details in [`ASO.md`](ASO.md).
+
 After running, the app can: sign in, sync stripped questions, grade on the
 server, save per-account progress, and run real leagues.
 

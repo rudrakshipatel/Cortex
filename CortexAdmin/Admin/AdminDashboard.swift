@@ -45,6 +45,12 @@ struct AdminDashboard: View {
                 }
 
                 Section {
+                    createLink("ASO Intelligence", "chart.line.uptrend.xyaxis", CX.purple) { ASODashboardView() }
+                } footer: {
+                    Text("Track Curion's position in App Store search results by keyword and country, with history and competitors.")
+                }
+
+                Section {
                     createLink("Notifications", "bell.badge.fill", CX.orange) { NotificationsAdminView() }
                 } footer: {
                     Text("Send a custom notification, an \"app updated\" notification that opens the store, or the rate-us screen to every user.")

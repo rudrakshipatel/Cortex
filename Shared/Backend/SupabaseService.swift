@@ -1133,8 +1133,10 @@ final class SupabaseService: ObservableObject {
     }
 
     // MARK: - HTTP core
+    // Internal (not private) so admin-only feature clients in the CortexAdmin
+    // target (e.g. ASO Intelligence) can reuse the same auth + token refresh.
     @discardableResult
-    private func send(method: String, path: String, body: Data? = nil,
+    func send(method: String, path: String, body: Data? = nil,
                       admin: Bool = false, player: Bool = false,
                       extraHeaders: [String: String] = [:],
                       retrying: Bool = false) async throws -> (Data, HTTPURLResponse) {
