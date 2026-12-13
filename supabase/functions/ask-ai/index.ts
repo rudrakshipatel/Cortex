@@ -11,6 +11,10 @@
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { creditGate, chargeCredits, insufficientCredits, geminiSpend } from "../_shared/credits.ts";
+import { overDailyCap, tooMany } from "../_shared/limits.ts";
+
+const MAX_CONTEXT_CHARS = 30_000;   // one case is far smaller
+const MAX_MESSAGE_CHARS = 4_000;
 
 const GEMINI_MODEL = Deno.env.get("GEMINI_MODEL") ?? "gemini-2.0-flash";
 const MAX_TOKENS = 800;
@@ -95,15 +99,17 @@ Deno.serve(async (req) => {
 
   const history = (payload.messages ?? [])
     .filter((m) => (m.role === "user" || m.role === "assistant") && typeof m.content === "string")
-    .slice(-20); // cap context to the last 20 turns
+    .slice(-20) // cap context to the last 20 turns
+    .map((m) => ({ role: m.role, content: m.content.slice(0, MAX_MESSAGE_CHARS) }));
   if (history.length === 0) return json({ error: "No question provided." }, 400);
 
-  const system = systemPrompt(payload.caseContext ?? "(no case details provided)");
+  const system = systemPrompt(String(payload.caseContext ?? "(no case details provided)").slice(0, MAX_CONTEXT_CHARS));
 
   // AI credits: Ask Dr. Vix always costs credits (no free-case exemption).
   const service = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
   const gate = await creditGate(service, userData.user.id);
   if (!gate.allowed) return insufficientCredits();
+  if (await overDailyCap(service, userData.user.id)) return tooMany();
 
   try {
     const { reply, raw } = await askGemini(system, history);

@@ -45,6 +45,55 @@ const INACTIVE = new Set(["EXPIRATION", "SUBSCRIPTION_PAUSED"]);
 // RevenueCat sets expiration_at to the refund time, so it ends immediately.
 const UNTIL_EXPIRY = new Set(["CANCELLATION", "BILLING_ISSUE"]);
 
+// Records a purchase made with a promo into public.promo_purchases (see
+// supabase/promo_tracking.sql), once per person per code:
+//   • iOS: RevenueCat sends offer_code when an App Store offer code was redeemed.
+//   • Android: Play doesn't send the code. The discounted first month arrives as
+//     period_type INTRO; the code is the one this user claimed in the app
+//     (promo_redemptions). The monthly plan's 3-day trial is TRIAL, not INTRO.
+// Errors are logged only — this must never affect Pro or credits.
+// deno-lint-ignore no-explicit-any
+async function recordPromo(admin: any, ev: Record<string, unknown>, uid: string, type: string, productId: string) {
+  try {
+    if (type !== "INITIAL_PURCHASE" && type !== "RENEWAL" && type !== "PRODUCT_CHANGE") return;
+    const store = String(ev["store"] ?? "");
+    const periodType = String(ev["period_type"] ?? "");
+    const offer = ev["offer_code"] ? String(ev["offer_code"]) : null;
+    let platform: "ios" | "android";
+    let code: string | null = null;
+    if (store === "APP_STORE" || store === "MAC_APP_STORE") {
+      if (!offer) return;
+      platform = "ios";
+      code = offer.toUpperCase();
+    } else if (store === "PLAY_STORE") {
+      if (periodType !== "INTRO") return;
+      platform = "android";
+      const { data } = await admin.from("promo_redemptions").select("code, claimed_at")
+        .eq("user_id", uid).order("claimed_at", { ascending: false }).limit(1);
+      code = data?.[0]?.code ?? offer?.toUpperCase() ?? "UNKNOWN_PLAY_OFFER";
+    } else return;
+    const ms = ev["purchased_at_ms"] as number | undefined;
+    const txn = String(ev["transaction_id"] ?? ev["id"] ?? "");
+    const { error } = await admin.from("promo_purchases").upsert({
+      user_id: uid,
+      platform,
+      code,
+      store_offer: offer,
+      product_id: productId,
+      period_type: periodType,
+      price: ev["price"] ?? null,
+      price_local: ev["price_in_purchased_currency"] ?? null,
+      currency: ev["currency"] ?? null,
+      transaction_id: txn,
+      rc_event_id: String(ev["id"] ?? ""),
+      purchased_at: ms ? new Date(ms).toISOString() : null,
+    }, { onConflict: "user_id,code,platform", ignoreDuplicates: true });
+    if (error) console.error("promo_purchases", error);
+  } catch (e) {
+    console.error("recordPromo", e);
+  }
+}
+
 Deno.serve(async (req) => {
   if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
 
@@ -109,6 +158,8 @@ Deno.serve(async (req) => {
   }, { onConflict: "user_id" });
 
   if (error) { console.error("subscribers upsert", error); return json({ error: "db" }, 500); }
+  // Promo tracking (never blocks the Pro update above).
+  if (active) await recordPromo(admin, ev, appUserId, type, productId);
   // Credits: trial grant / fresh paid period, or refresh (lapse) the allowance.
   if (active && (type === "INITIAL_PURCHASE" || type === "RENEWAL")) {
     const isTrial = String(ev["period_type"] ?? "") === "TRIAL";

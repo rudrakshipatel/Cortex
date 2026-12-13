@@ -18,6 +18,7 @@
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { creditGate, chargeCredits, insufficientCredits } from "../_shared/credits.ts";
+import { hasRecentEncounter, overDailyCap, tooMany } from "../_shared/limits.ts";
 
 const json = (b: unknown, s = 200) =>
   new Response(JSON.stringify(b), { status: s, headers: { "Content-Type": "application/json" } });
@@ -49,6 +50,9 @@ Deno.serve(async (req) => {
   const service = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
   const gate = await creditGate(service, userData.user.id, body.case_id || null);
   if (!gate.allowed) return insufficientCredits();
+  // Images only exist inside a simulator case: refuse callers who aren't playing one.
+  if (!(await hasRecentEncounter(service, userData.user.id))) return json({ error: "Start a simulator case first." }, 403);
+  if (await overDailyCap(service, userData.user.id)) return tooMany();
 
   const provider = Deno.env.get("SIM_IMAGE_PROVIDER") ?? "openai";
   const model = Deno.env.get("SIM_MODEL_IMAGE") ?? "gpt-image-1";
@@ -70,7 +74,10 @@ Deno.serve(async (req) => {
           body: JSON.stringify({ model, prompt, size: "1024x1024", quality: "low", n: 1 }),
         });
       } finally { clearTimeout(timer); }
-      if (!res.ok) return json({ error: `image ${res.status}: ${(await res.text()).slice(0, 200)}` }, 502);
+      if (!res.ok) {
+        console.error("simulator-image provider", res.status, (await res.text()).slice(0, 300));
+        return json({ error: "Image generation is unavailable right now." }, 502);
+      }
       const data = await res.json();
       const b64 = data?.data?.[0]?.b64_json;
       if (!b64) return json({ error: "no image returned" }, 502);
@@ -80,6 +87,7 @@ Deno.serve(async (req) => {
     }
     return json({ error: `unknown image provider "${provider}"` }, 500);
   } catch (e) {
-    return json({ error: `image generation failed: ${String(e)}` }, 502);
+    console.error("simulator-image", String(e));
+    return json({ error: "Image generation is unavailable right now." }, 502);
   }
 });

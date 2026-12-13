@@ -284,7 +284,19 @@ async function fetchDoc(url: string, headers: Record<string, string>): Promise<R
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), FETCH_TIMEOUT_MS);
   try {
-    return await fetch(url, { redirect: "follow", signal: ctrl.signal, headers });
+    // Follow redirects by hand so a public URL can't bounce us to a private host.
+    let current = url;
+    for (let hop = 0; hop < 5; hop++) {
+      const res = await fetch(current, { redirect: "manual", signal: ctrl.signal, headers });
+      const loc = res.status >= 300 && res.status < 400 ? res.headers.get("location") : null;
+      if (!loc) return res;
+      const next = new URL(loc, current);
+      if ((next.protocol !== "http:" && next.protocol !== "https:") || isBlockedHost(next.hostname)) {
+        throw new Error("redirect to a blocked address");
+      }
+      current = next.toString();
+    }
+    throw new Error("too many redirects");
   } finally {
     clearTimeout(timer);
   }
@@ -353,6 +365,8 @@ function isBlockedHost(host: string): boolean {
   const h = host.toLowerCase();
   if (h === "localhost" || h.endsWith(".localhost") || h.endsWith(".internal") || h === "metadata.google.internal") return true;
   if (h === "0.0.0.0" || h === "::1" || h === "[::1]") return true;
+  if (h.startsWith("[")) return true;                    // any IPv6 literal (fc00::/7, fe80::, mapped v4…)
+  if (/^\d+$/.test(h) || /^0x/i.test(h)) return true;    // decimal / hex IPv4 forms
   const m = h.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
   if (m) {
     const [a, b] = [Number(m[1]), Number(m[2])];
@@ -360,6 +374,7 @@ function isBlockedHost(host: string): boolean {
     if (a === 169 && b === 254) return true;           // link-local / cloud metadata
     if (a === 192 && b === 168) return true;
     if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;  // carrier-grade NAT
   }
   return false;
 }

@@ -24,6 +24,9 @@ Deno.serve(async (req) => {
     { global: { headers: { Authorization: `Bearer ${token}` } } });
   const { data: userData } = await anon.auth.getUser(token);
   if (!userData?.user) return json({ error: "Please sign in." }, 401);
+  // Only the Admin app names cases. Without this, any player had a free LLM endpoint.
+  const { data: adminRow } = await anon.from("admins").select("id").eq("id", userData.user.id).maybeSingle();
+  if (!adminRow) return json({ error: "Admins only." }, 403);
 
   let body: { complaint?: string; age?: unknown; sex?: string; diagnosis?: string };
   try { body = await req.json(); } catch { return json({ error: "bad json" }, 400); }
@@ -52,6 +55,7 @@ Deno.serve(async (req) => {
     if (!title) return json({ error: "no title produced" }, 502);
     return json({ title });
   } catch (e) {
-    return json({ error: String(e).slice(0, 200) }, 502);
+    console.error("simulator-title", String(e));
+    return json({ error: "Couldn't generate a title right now." }, 502);
   }
 });
