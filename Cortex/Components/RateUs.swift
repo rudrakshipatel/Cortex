@@ -7,7 +7,9 @@ import StoreKit
 //
 // • The server keeps the newest rate-us broadcast id (latest_rate_us()). The app
 //   checks on launch / foreground, and an open app also gets a silent push, so it
-//   appears straight away. Each device shows each broadcast once.
+//   appears straight away. Each device shows each broadcast once, and never
+//   again after the person taps Done (user rule 2026-12-13: past raters aren't
+//   asked again; "Maybe later" people are asked on the next rate-us send).
 // • Never interrupts a case: CaseFlow and SimEncounterView call `.rateUsHold()`,
 //   so the banner waits until the case (including its debrief) is closed.
 // • Design: "Ward applause" (user's design, 13 Dec 2026). Apple's own star
@@ -26,6 +28,8 @@ final class RateUsCenter: ObservableObject {
     private init() {}
 
     private let seenKey = "cx.rateUsSeenId"
+    /// Set once the person taps Done — they're never shown rate-us again.
+    private let doneKey = "cx.rateUsDone"
     private var pendingId: String?
     private var holds = 0
     private var window: UIWindow?
@@ -45,7 +49,8 @@ final class RateUsCenter: ObservableObject {
 
     /// A silent push (or the launch check) delivered a broadcast id.
     func offer(_ id: String) {
-        guard !id.isEmpty, id != UserDefaults.standard.string(forKey: seenKey) else { return }
+        guard !id.isEmpty, !UserDefaults.standard.bool(forKey: doneKey),
+              id != UserDefaults.standard.string(forKey: seenKey) else { return }
         pendingId = id
         schedulePresent()
     }
@@ -92,6 +97,7 @@ final class RateUsCenter: ObservableObject {
     /// `done` = Done → thank-you → Back to my patients; false = Maybe later.
     private func finish(_ id: String, rated done: Bool) {
         UserDefaults.standard.set(id, forKey: seenKey)
+        if done { UserDefaults.standard.set(true, forKey: doneKey) }
         pendingId = nil
         Analytics.capture(done ? "rate_us_done" : "rate_us_later", ["broadcast": id])
         UIView.animate(withDuration: 0.25, animations: { self.window?.alpha = 0 }) { _ in
