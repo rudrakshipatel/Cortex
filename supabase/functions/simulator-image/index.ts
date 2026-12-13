@@ -13,7 +13,7 @@
 // imageGenerationPrompt) it is used verbatim; otherwise a short generic prompt is
 // built from name + result.
 // Model/provider are env-overridable: SIM_IMAGE_PROVIDER (default "openai"),
-// SIM_MODEL_IMAGE (default "gpt-image-1").
+// SIM_MODEL_IMAGE (default "gpt-image-2.6-flare"; gpt-image-1 was shut down 23 Oct 2026).
 // =============================================================================
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
@@ -55,7 +55,7 @@ Deno.serve(async (req) => {
   if (await overDailyCap(service, userData.user.id)) return tooMany();
 
   const provider = Deno.env.get("SIM_IMAGE_PROVIDER") ?? "openai";
-  const model = Deno.env.get("SIM_MODEL_IMAGE") ?? "gpt-image-1";
+  const model = Deno.env.get("SIM_MODEL_IMAGE") ?? "gpt-image-2.6-flare";
   // Prefer the engine's structured prompt (clamped); fall back to the generic one.
   const prompt = customPrompt ? customPrompt.slice(0, 900) : imagePrompt(name, result);
 
