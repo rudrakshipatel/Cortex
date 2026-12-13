@@ -129,6 +129,7 @@ struct MainTabView: View {
             if coach.isActive { withAnimation(.easeInOut(duration: 0.3)) { tab = coach.desiredTab; visited.insert(coach.desiredTab) } }
         }
         .onChange(of: coach.isActive) { _, active in
+            RateUsCenter.shared.mainReady = !active
             if active { withAnimation(.easeInOut(duration: 0.3)) { tab = coach.desiredTab; visited.insert(coach.desiredTab) } }
             // Onboarding finished OR skipped midway → always land on Home.
             else { withAnimation(.easeInOut(duration: 0.3)) { tab = 0; visited.insert(0) } }
@@ -136,6 +137,8 @@ struct MainTabView: View {
         // Start the tour once per signed-in user, after first layout settles.
         .onAppear {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { _ = coach.startIfNeeded() }
+            // Rate-us banner may show once the tab UI is up and no tour is running.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { RateUsCenter.shared.mainReady = !coach.isActive }
             syncWidgets()
             if let r = widgetRouter.pending { DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { handle(r) } }
         }

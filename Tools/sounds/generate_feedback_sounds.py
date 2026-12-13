@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """Generate Curion's UI feedback sounds (Cortex/Sounds/fb_*.caf).
 
+RETIRED (2026-12-13): the app now ships ElevenLabs sounds picked by the team
+(see SOUND_CREDITS.md). Do NOT run this: it would overwrite them with the old
+sine-tone set. Kept only for reference.
+
 Every sound here is ORIGINAL: synthesised from plain sine tones by this script.
 No recordings or third-party audio are used, so there is no external licence.
 The sounds are dedicated to the public domain (CC0 1.0).

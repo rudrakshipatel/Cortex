@@ -40,6 +40,7 @@ struct CortexApp: App {
                 .onChange(of: scenePhase) { _, phase in
                     if phase == .active {
                         app.refreshForNewDay()
+                        Task { await RateUsCenter.shared.refresh() }
                     } else {
                         // Persist this account's progress when leaving the foreground.
                         Task { await app.pushProfileNow() }
@@ -63,10 +64,16 @@ struct CortexApp: App {
                 }
                 // Mirror the real StoreKit subscription entitlement into AppState.
                 .onChange(of: storeManager.isPro) { _, pro in app.isPro = pro }
+                // Admin "Rate us" arriving as a silent push while the app is open.
+                .onReceive(NotificationCenter.default.publisher(for: .curionRateUs)) { n in
+                    if let id = n.userInfo?["id"] as? String { RateUsCenter.shared.offer(id) }
+                }
                 .task(id: storeManager.isPro) { app.isPro = storeManager.isPro }
                 .task {
                     // Register for remote push and pull any content published to all users.
                     UIApplication.shared.registerForRemoteNotifications()
+                    // Top up the rotating daily reminders (45 days ahead).
+                    await NotificationManager.shared.refreshReminderIfOn()
                     // Cold launch with a restored session → load the account's profile.
                     if SupabaseService.shared.isSignedIn { await app.bindAccount() }
                     await SupabaseService.shared.syncContent(into: store)
@@ -263,8 +270,34 @@ struct DebugRouter: View {
         case "demo_debrief_loading": SimEncounterView(store: { let s = MarketingDemo.store(); s.phase = .debrief; return s }())
         #endif
         case "pro":           GoProSheet()
+        case "rate_us":       RateUsDemo()
+        case "rate_us_thanks": WardApplauseView(onClose: { _ in }, startThanked: true)
         case "launch", "loading", "syncing": SyncingScreen()
         default:              MainTabView()
+        }
+    }
+}
+
+/// CX_SCREEN=rate_us: try the rate-us screen over and over (debug/demo only).
+private struct RateUsDemo: View {
+    @State private var run = 0
+    @State private var closedVia: String?
+    var body: some View {
+        if let closedVia {
+            AppBackground {
+                VStack(spacing: 14) {
+                    Text("Rate-us screen closed").font(CX.serif(24, .bold)).foregroundStyle(CX.ink)
+                    Text("via \(closedVia)").foregroundStyle(CX.muted)
+                    Button("Show it again") { self.closedVia = nil; run += 1 }
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(CX.onCta)
+                        .padding(.horizontal, 28).padding(.vertical, 14)
+                        .background(Capsule().fill(CX.cta))
+                }
+            }
+        } else {
+            WardApplauseView(onClose: { done in closedVia = done ? "Back to my patients" : "Maybe later" })
+                .id(run)
         }
     }
 }

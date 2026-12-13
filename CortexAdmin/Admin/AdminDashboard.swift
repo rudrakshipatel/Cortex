@@ -45,6 +45,12 @@ struct AdminDashboard: View {
                 }
 
                 Section {
+                    createLink("Notifications", "bell.badge.fill", CX.orange) { NotificationsAdminView() }
+                } footer: {
+                    Text("Send a custom notification, an \"app updated\" notification that opens the store, or the rate-us screen to every user.")
+                }
+
+                Section {
                     createLink("Cloud sync", "icloud.fill", CX.teal) { CloudSyncView() }
                 } footer: {
                     Text(cloudFooter)

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Me ▸ Haptics: Vibration / Off. (Sound is disabled for now — see FeedbackMode.)
+/// Me ▸ Haptics: Sound / Vibration / Off.
 ///
 /// Writes the single stored preference (`FeedbackMode.storageKey`) that
 /// `Feedback` reads, so there is exactly one source of truth. Picking a mode

@@ -17,8 +17,27 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         Task { await SupabaseService.shared.registerDevice(token: token) }
     }
 
+    /// Silent admin broadcasts (rate-us). Forwarded by notification name so this
+    /// shared file doesn't depend on player-only code.
+    func application(_ application: UIApplication,
+                     didReceiveRemoteNotification userInfo: [AnyHashable: Any],
+                     fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void) {
+        if let curion = userInfo["curion"] as? [String: Any],
+           curion["type"] as? String == "rate_us", let id = curion["id"] as? String {
+            NotificationCenter.default.post(name: .curionRateUs, object: nil, userInfo: ["id": id])
+            completionHandler(.newData)
+        } else {
+            completionHandler(.noData)
+        }
+    }
+
     func application(_ application: UIApplication,
                      didFailToRegisterForRemoteNotificationsWithError error: Error) {
         // No remote push available (e.g. no entitlement / simulator without push). Safe to ignore.
     }
+}
+
+extension Notification.Name {
+    /// userInfo["id"] = rate-us broadcast id.
+    static let curionRateUs = Notification.Name("curion.rateUs")
 }

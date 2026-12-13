@@ -523,7 +523,7 @@ struct SimDebriefView: View {
         store.xpAwarded = true
         // Every finished case (passed or not) feeds the Me → Insights chart.
         app.recordCompetencies(competencyResult(d))
-        Feedback.play(passed(d) ? .correctAnswer : .wrongAnswer)   // once, when the result lands
+        Feedback.playResult(passed: passed(d), score: overall(d))   // once, when the result lands
         if passed(d) {
             app.award(xp: overall(d))
             app.recordCaseFinished()     // counts toward the Me tab's case count
@@ -676,14 +676,13 @@ struct SimDebriefView: View {
     }
 
     private func scoreColor(_ v: Int) -> Color { v >= 70 ? Sim.ok : (v >= 45 ? Sim.amber : Sim.red) }
-    /// Score → grade: 80–100 A · 60–79 B · 40–59 C · 30–39 D · 20–29 E · below 20 F.
+    /// Score → grade: 80–100 A · 60–79 B · 40–59 C · 30–39 E · below 30 F (no D; user rule 2026-12-13).
     private func grade(_ v: Int) -> String {
         switch v {
         case 80...: return "A"
         case 60..<80: return "B"
         case 40..<60: return "C"
-        case 30..<40: return "D"
-        case 20..<30: return "E"
+        case 30..<40: return "E"
         default: return "F"
         }
     }

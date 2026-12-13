@@ -60,8 +60,8 @@ private struct InfoSection: View {
     }
 }
 
-private func lastUpdatedLine() -> some View {
-    Text("Last updated: June 2026")
+private func lastUpdatedLine(_ date: String = "June 2026") -> some View {
+    Text("Last updated: \(date)")
         .font(CX.label(12)).foregroundStyle(CX.navySoft)
 }
 
@@ -70,11 +70,11 @@ private func lastUpdatedLine() -> some View {
 struct PrivacyPolicyView: View {
     var body: some View {
         InfoPage(title: "Privacy Policy") {
-            lastUpdatedLine()
+            lastUpdatedLine("13 December 2026")
             InfoSection(heading: "Overview",
                 text: "Curion is a clinical-reasoning training game. This policy explains what we collect, why, and the choices you have. We collect as little as possible and never sell your data.")
             InfoSection(heading: "What we collect",
-                text: "• Account info: if you sign in with Google or Apple, we receive your name and email to identify your account.\n• Gameplay data: your username, case scores and progress.\n• Device data: anonymous diagnostics to keep the app stable.")
+                text: "• Account info: if you sign in with Google or Apple, we receive your name and email to identify your account.\n• Gameplay data: your username, case scores and progress.\n• Device data and app usage: anonymous crash reports, diagnostics and usage analytics to keep the app stable and improve it. To find and fix problems, we may record how you move through the app (screens visited and where you tap). All text and images are hidden in these recordings, so they never show your answers, what you type, your name or any case content. Recordings are kept for up to 30 days.")
             InfoSection(heading: "How we use it",
                 text: "To run your account, save your progress, show leaderboards, deliver reminders you opt into, and improve the app. We do not use your data for advertising.")
             InfoSection(heading: "Storage & security",

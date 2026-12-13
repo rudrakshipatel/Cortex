@@ -54,6 +54,7 @@ struct SimEncounterView: View {
                 encounter
             }
         }
+        .rateUsHold()   // rate-us banner waits until the case + debrief are closed
         .task { await store.refreshMonitor() }
         .onAppear {
             // Seed the countdown: a RESUMED case picks up from where it was left

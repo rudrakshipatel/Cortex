@@ -286,8 +286,19 @@ final class SupabaseService: ObservableObject {
         let body = try? JSONSerialization.data(withJSONObject: [
             "p_token": token,
             "p_timezone": TimeZone.current.identifier,
+            "p_platform": "ios",
         ])
-        _ = try? await send(method: "POST", path: "rest/v1/rpc/register_device", body: body)
+        // Sent with the player's token when signed in, so the server can link the
+        // device to the account (admins test broadcasts on their own phone).
+        do {
+            _ = try await send(method: "POST", path: "rest/v1/rpc/register_push_device", body: body, player: true)
+        } catch {
+            // Server not migrated yet → the original 2-arg registration.
+            let old = try? JSONSerialization.data(withJSONObject: [
+                "p_token": token, "p_timezone": TimeZone.current.identifier,
+            ])
+            _ = try? await send(method: "POST", path: "rest/v1/rpc/register_device", body: old)
+        }
     }
 
     // MARK: - Content sync (every install, on launch)
@@ -1158,5 +1169,54 @@ final class SupabaseService: ObservableObject {
             throw SBError.http(http.statusCode, String(data: data, encoding: .utf8) ?? "")
         }
         return (data, http)
+    }
+}
+
+// MARK: - Broadcasts (Admin ▸ Notifications, and the rate-us banner)
+extension SupabaseService {
+    struct BroadcastResult: Decodable {
+        let sent: Int, failed: Int, removed: Int, targeted: Int, ios: Int, android: Int
+        let iosConfigured: Bool, androidConfigured: Bool
+    }
+    struct BroadcastRow: Decodable, Identifiable {
+        let id: String
+        let kind: String
+        let title: String?
+        let body: String?
+        let test_only: Bool
+        let created_at: String
+        let sent: Int
+        let failed: Int
+    }
+
+    /// Admin only. kind: "custom" | "update" | "rate_us". `test` sends only to
+    /// devices signed in to an admin account.
+    func sendBroadcast(kind: String, title: String, body: String, test: Bool) async throws -> BroadcastResult {
+        guard isConfigured else { throw SBError.notConfigured }
+        guard isAdminSignedIn else { throw SBError.notSignedIn }
+        let payload = try JSONSerialization.data(withJSONObject: [
+            "kind": kind, "title": title, "body": body, "test": test,
+        ])
+        let (data, _) = try await send(method: "POST", path: "functions/v1/send-push", body: payload, admin: true)
+        return try JSONDecoder().decode(BroadcastResult.self, from: data)
+    }
+
+    /// Admin only: the last 30 broadcasts, newest first.
+    func broadcastHistory() async throws -> [BroadcastRow] {
+        guard isConfigured else { throw SBError.notConfigured }
+        guard isAdminSignedIn else { throw SBError.notSignedIn }
+        let (data, _) = try await send(
+            method: "GET",
+            path: "rest/v1/broadcasts?select=id,kind,title,body,test_only,created_at,sent,failed&order=created_at.desc&limit=30",
+            admin: true)
+        return try JSONDecoder().decode([BroadcastRow].self, from: data)
+    }
+
+    /// Player app: id of the newest rate-us broadcast (nil if none / offline).
+    func latestRateUsId() async -> String? {
+        guard isConfigured,
+              let (data, _) = try? await send(method: "POST", path: "rest/v1/rpc/latest_rate_us", body: Data("{}".utf8))
+        else { return nil }
+        return try? JSONDecoder().decode(String?.self, from: data) ?? nil
     }
 }

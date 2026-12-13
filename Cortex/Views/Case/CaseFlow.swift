@@ -87,6 +87,7 @@ struct CaseFlow: View {
         // reveal immediately; server cases after grading / sign-in).
         .onChange(of: session.revealed) { _, rev in if rev { award() } }
         .onDisappear { speech.stop() }
+        .rateUsHold()   // rate-us banner waits until the case + outcome are closed
     }
 
     /// Shared analytics properties identifying this case.
@@ -225,10 +226,10 @@ struct CaseFlow: View {
         if session.solved {
             app.recordCaseSolved(clinicalCase.id, earned: session.earnedXP, outOf: CaseSession.maxXP)
             app.markCaseSolved(clinicalCase.id, specialty: clinicalCase.specialty)   // also counts toward specialty mastery
-            Feedback.play(.correctAnswer)
-        } else {
-            Feedback.play(.wrongAnswer)
         }
+        // Haptics follow pass / fail; the sound only plays above 70 (see Feedback).
+        Feedback.playResult(passed: session.solved,
+                            score: session.earnedXP * 100 / max(CaseSession.maxXP, 1))
         if session.solved { app.recordCaseFinished() }   // the Me tab's case count
         app.registerDailyActivity()      // advance / reset the day streak
         app.noteCaseCompleted()          // one-time Pro paywall after the first case
