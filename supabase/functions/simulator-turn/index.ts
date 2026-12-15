@@ -175,6 +175,10 @@ function runAction(orch: Orchestrator, action: { type: string; [k: string]: unkn
     case "speak":        return orch.speak(s("text"));
     case "monitor":      return Promise.resolve({ intent: "unknown" as const, phase: "history" as const }); // no-op; the monitor snapshot is attached to every response
     case "end":          return orch.end().then((report) => ({ intent: "end_case" as const, report, phase: "ended" as const }));
+    // Finish a debrief saved partial at "end" (clinical reasoning timed out).
+    // report is null when nothing was pending.
+    case "complete_debrief":
+      return orch.completeDebrief().then((report) => ({ intent: "end_case" as const, report, phase: "ended" as const }));
     default:             return Promise.resolve({ intent: "unknown" as const, reply: `Unknown action "${action.type}".`, phase: "history" as const });
   }
 }

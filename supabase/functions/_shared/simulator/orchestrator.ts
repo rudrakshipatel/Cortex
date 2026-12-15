@@ -43,6 +43,10 @@ export interface FinalReport {
   reasoning?: ClinicalReasoningAssessment;      // best-effort (LLM)
   bias?: BiasAnalysis;                           // best-effort (LLM)
   tutorDebrief: TutorDebrief;                    // best-effort; empty if LLM unavailable
+  /** Sections still missing, e.g. ["clinical_reasoning"] when that call failed
+   *  even after its retry. The app shows the debrief now and asks for the rest
+   *  with the `complete_debrief` action. Empty when the debrief is complete. */
+  pending: string[];
 }
 
 const EMPTY_TUTOR_DEBRIEF: TutorDebrief = {
@@ -563,8 +567,11 @@ export class Orchestrator {
   treat(order: MedicationOrder): OrchestratorResponse {
     if (this.status() === "diagnosis") this.engine.transitionTo("treatment");
     const evaluation = this.engine.administerMedication(order);
-    this.applyTreatmentTrajectory(order, evaluation);   // correct tx → improving, harmful → worsening
+    // Not given (wrong route) → no trajectory change either way.
+    if (!evaluation.notGiven) this.applyTreatmentTrajectory(order, evaluation);   // correct tx → improving, harmful → worsening
     const reply = !evaluation.recognised ? `${order.rawDrug} administered.`
+      : evaluation.notGiven
+        ? `${evaluation.spec?.generic ?? order.rawDrug} isn't given ${order.route ?? "that way"} — not given. Choose ${evaluation.spec?.routes.join(" or ") ?? "another route"}.`
       : evaluation.harmful || !evaluation.safe ? `Careful — ${evaluation.spec?.generic ?? order.rawDrug} may be unsafe here.`
       : `${evaluation.spec?.generic ?? order.rawDrug} given.`;
     this.advancePhysiology();
@@ -687,6 +694,10 @@ export class Orchestrator {
       evaluator.evaluate({ rubric: this.deps.rubric, reasoning, bias }),
       safe(() => this.tutor.debrief({ reasoning, bias })).then((d) => d ?? EMPTY_TUTOR_DEBRIEF),
     ]);
+    // Reasoning failed even after its 30 s + retry: save the debrief as partial
+    // so the app can finish it later (`completeDebrief`).
+    const pending = reasoning ? [] : ["clinical_reasoning"];
+    if (pending.length) this.engine.recordDebriefPending(pending);
     this.engine.transitionTo("ended");
     await this.persist();
     // Mark the encounter COMPLETED server-side so the one-free-case limit can tell
@@ -695,7 +706,29 @@ export class Orchestrator {
     if (endStore?.markCompleted) {
       try { await endStore.markCompleted(this.engine.getState().encounterId); } catch (_) { /* non-fatal */ }
     }
-    return { evaluation, reasoning, bias, tutorDebrief };
+    return { evaluation, reasoning, bias, tutorDebrief, pending };
+  }
+
+  /** Finish a debrief that `end()` saved partial: re-run the clinical-reasoning
+   *  assessment (same 30 s + one retry), then the bias analysis, evaluation and
+   *  tutor debrief that build on it. The performance record was already saved by
+   *  `end()` (scores don't depend on reasoning), so it is not saved twice.
+   *  Returns null when nothing is pending. */
+  async completeDebrief(): Promise<FinalReport | null> {
+    if (!this.engine.debriefPending().length) return null;
+    const [reasoning, bias] = await Promise.all([
+      safe(() => new ClinicalReasoningAgent(this.engine).assess()),
+      safe(() => new CognitiveBiasAgent(this.engine).analyze()),
+    ]);
+    const evaluator = new EvaluationEngine(this.engine, undefined);
+    const [evaluation, tutorDebrief] = await Promise.all([
+      evaluator.evaluate({ rubric: this.deps.rubric, reasoning, bias }),
+      safe(() => this.tutor.debrief({ reasoning, bias })).then((d) => d ?? EMPTY_TUTOR_DEBRIEF),
+    ]);
+    const pending = reasoning ? [] : ["clinical_reasoning"];
+    this.engine.recordDebriefPending(pending);
+    await this.persist();
+    return { evaluation, reasoning, bias, tutorDebrief, pending };
   }
 
   // ---- helpers -------------------------------------------------------------

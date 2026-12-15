@@ -57,6 +57,13 @@ export interface ModelRequest {
   json?: boolean;
   temperature?: number;
   maxTokens?: number;
+  /** Per-call deadline in ms, enforced by the router for ANY provider. A call
+   *  that runs past it fails with "model call timed out", which counts as a
+   *  transient error (so it is retried up to `maxAttempts`). Unset = the
+   *  provider's own network timeout (15 s, 45 s for long outputs), as before. */
+  timeoutMs?: number;
+  /** Attempts on a transient failure, including the first. Default 3. */
+  maxAttempts?: number;
 }
 
 export interface ModelUsage {
@@ -191,7 +198,7 @@ export class ModelRouter {
    *  overload / timeouts) with a short backoff. Free-tier providers (e.g. Gemini)
    *  routinely 429 under back-to-back turns; one retry usually clears it. */
   private async callWithRetry(role: ModelRole, spec: ModelSpec, req: ModelRequest): Promise<ModelResponse> {
-    const maxAttempts = 3;
+    const maxAttempts = Math.max(1, req.maxAttempts ?? 3);
     let lastErr: unknown;
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
       try {
@@ -210,7 +217,9 @@ export class ModelRouter {
     if (!provider) throw new Error(`No text provider registered for "${spec.provider}" (role ${role})`);
     const started = Date.now();
     try {
-      const res = await provider.complete(spec, req);
+      const res = req.timeoutMs
+        ? await withDeadline(provider.complete(spec, req), req.timeoutMs)
+        : await provider.complete(spec, req);
       this.onCall?.({ role, spec, ok: true, latencyMs: Date.now() - started, usage: res.usage });
       return res;
     } catch (e) {
@@ -306,7 +315,18 @@ export function estimateAudioSeconds(bytes: number, mime: string): number {
 // per role follows the prompt's strategy.
 
 /** Whether a model error looks transient (worth a retry) rather than fatal. */
-function isTransientError(e: unknown): boolean {
+/** Resolve with `p`, or reject with "model call timed out after N ms" once the
+ *  deadline passes (the underlying request is left to the provider's own
+ *  network timeout, which is set a little longer). */
+export function withDeadline<T>(p: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`model call timed out after ${ms}ms`)), ms);
+  });
+  return Promise.race([p, deadline]).finally(() => clearTimeout(timer));
+}
+
+export function isTransientError(e: unknown): boolean {
   const s = String((e as { message?: string })?.message ?? e).toLowerCase();
   return /(^|[^0-9])(429|500|502|503|504)([^0-9]|$)/.test(s)
     || s.includes("rate")
