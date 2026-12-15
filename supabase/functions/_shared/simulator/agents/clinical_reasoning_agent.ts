@@ -51,6 +51,12 @@ const DIMENSION_KEYS: ReasoningDimensionKey[] = [
   "riskAssessment", "uncertaintyRecognition",
 ];
 
+/** The end-of-case reasoning assessment is the slowest debrief call: 15 s
+ *  timed it out on ~5% of debriefs (9 of 193, Nov–Dec 2026). It gets 30 s and
+ *  one retry; if both fail the debrief is saved partial and completed later. */
+export const REASONING_TIMEOUT_MS = 30_000;
+export const REASONING_MAX_ATTEMPTS = 2;
+
 export class ClinicalReasoningAgent {
   constructor(private readonly engine: SimulationEngine) {}
 
@@ -60,6 +66,8 @@ export class ClinicalReasoningAgent {
       system: SYSTEM_PROMPT,
       messages: [{ role: "user", content: JSON.stringify(pathway) }],
       json: true,
+      timeoutMs: REASONING_TIMEOUT_MS,
+      maxAttempts: REASONING_MAX_ATTEMPTS,
     });
     return parse(res.json, pathway);
   }

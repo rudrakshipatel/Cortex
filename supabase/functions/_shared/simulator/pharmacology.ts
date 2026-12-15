@@ -176,6 +176,11 @@ export interface MedicationEvaluation {
   effect: TreatmentEffect;
   harmful: boolean;
   safe: boolean;
+  /** The drug can't be given by the chosen route, so it was NOT given: no
+   *  effect, no harm — the student is told the valid routes. (Before
+   *  2026-12-16 a wrong route counted as harmful, so oxygen sent with the order
+   *  sheet's default "IV" made the patient worse.) */
+  notGiven: boolean;
   messages: string[];
 }
 
@@ -191,13 +196,16 @@ export class PharmacologyEngine {
       return {
         recognised: false, order, doseAssessment: "unknown", routeOk: false,
         contraindications: [], allergyConflicts: [], interactions: [],
-        effect: { kind: "neutral" }, harmful: false, safe: false,
+        effect: { kind: "neutral" }, harmful: false, safe: false, notGiven: false,
         messages: [`Unrecognised medication: "${order.rawDrug}".`],
       };
     }
 
-    // 2) Validate dose + route.
-    const routeOk = !order.route || spec.routes.includes(order.route);
+    // 2) Validate dose + route. Routes compare case-insensitively ("NEB" from
+    // the apps = "neb"); an unknown route word is kept as typed.
+    const route = normaliseRoute(order.route);
+    order = route === order.route ? order : { ...order, route };
+    const routeOk = !route || spec.routes.includes(route);
     if (!routeOk) messages.push(`${spec.generic} is not given by ${order.route}. Routes: ${spec.routes.join(", ")}.`);
     const doseAssessment = assessDose(spec, order, routeOk);
     if (doseAssessment === "low") messages.push(`Dose looks low for ${spec.generic}.`);
@@ -222,8 +230,10 @@ export class PharmacologyEngine {
       .filter((m) => spec.interactions.some((x) => norm(x) === norm(m.name) || (m.drugClass && norm(x) === norm(m.drugClass))))
       .map((m) => m.name);
 
-    // 6) Decide the actual effect.
-    const unsafe = contraindications.length > 0 || allergyConflicts.length > 0 || !routeOk;
+    // 6) Decide the actual effect. A wrong route is a prescribing slip, not
+    // harm: the drug simply isn't given (see `notGiven`).
+    const unsafe = contraindications.length > 0 || allergyConflicts.length > 0;
+    const notGiven = !unsafe && !routeOk;
     const caseEffect = truth.pharmacology.effects?.[spec.id];
     const baseEffect: TreatmentEffect = caseEffect ?? spec.expectedEffect;
 
@@ -233,7 +243,9 @@ export class PharmacologyEngine {
 
     let effect: TreatmentEffect;
     if (unsafe) {
-      effect = { kind: "harmful", note: allergyConflicts.length ? "Allergic reaction" : contraindications.length ? "Contraindicated" : "Wrong route" };
+      effect = { kind: "harmful", note: allergyConflicts.length ? "Allergic reaction" : "Contraindicated" };
+    } else if (notGiven) {
+      effect = { kind: "neutral", note: "Not given — wrong route" };
     } else if (baseEffect.kind === "curative" && !curativeMatch) {
       // Right validation, wrong drug for this disease → not curative, just neutral/supportive.
       effect = { ...baseEffect, kind: "neutral", trajectory: undefined };
@@ -245,7 +257,7 @@ export class PharmacologyEngine {
     return {
       recognised: true, spec, order, doseAssessment, routeOk,
       contraindications, allergyConflicts, interactions, effect, harmful,
-      safe: !unsafe, messages,
+      safe: !unsafe, notGiven, messages,
     };
   }
 }
@@ -267,6 +279,16 @@ const ROUTE_WORDS: Record<string, Route> = {
   sc: "SC", subcut: "SC", sl: "SL", sublingual: "SL", pr: "PR", neb: "neb", nebulised: "neb", nebulized: "neb",
   inhaled: "inhaled", inhaler: "inhaled", o2: "O2", oxygen: "O2", io: "IO",
 };
+
+const ROUTES: Route[] = ["IV", "IM", "PO", "SC", "SL", "PR", "neb", "inhaled", "topical", "IO", "O2"];
+
+/** Map a route as the apps or the model send it ("NEB", "Topical", "o2",
+ *  "oxygen", "oral") onto the formulary's Route; unknown words pass through. */
+export function normaliseRoute(r: string | undefined): Route | undefined {
+  if (!r) return undefined;
+  const t = r.trim().toLowerCase();
+  return ROUTES.find((x) => x.toLowerCase() === t) ?? ROUTE_WORDS[t] ?? (r as Route);
+}
 
 /** Deterministic parse of a free-text medication order — no LLM. */
 export function parseMedicationDeterministic(text: string): MedicationOrder {

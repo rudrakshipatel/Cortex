@@ -249,6 +249,15 @@ export class SimulationEngine {
       return evalResult;
     }
 
+    // Wrong route → not given: nothing enters the chart and nothing changes;
+    // the reply tells the student which routes are valid.
+    if (evalResult.notGiven) {
+      this.log({ atMin: at, actor: "student", type: "student.treatment",
+                 data: { order, drug: label, route: order.route, notGiven: true } });
+      this.touch();
+      return evalResult;
+    }
+
     // 7) Update Patient State.
     this.state.medications.push({
       name: evalResult.spec!.generic, drugClass: evalResult.spec!.drugClass,
@@ -266,7 +275,6 @@ export class SimulationEngine {
     if (evalResult.harmful || !evalResult.safe) {
       const detail = evalResult.allergyConflicts.length ? `Allergy: ${label} (${evalResult.allergyConflicts.join(", ")})`
         : evalResult.contraindications.length ? `Contraindicated: ${label} (${evalResult.contraindications.join(", ")})`
-        : !evalResult.routeOk ? `Wrong route: ${label} ${order.route ?? ""}`
         : `Harmful: ${label}`;
       this.state.student.errors.push({ atMin: at, category: "safety", detail, harmful: true });
       this.log({ atMin: at, actor: "engine", type: "engine.error.detected", data: { drug: label, evaluation: evalResult }, scoreDelta: -1 });
@@ -432,6 +440,22 @@ export class SimulationEngine {
         this.log({ atMin: at, actor: "engine", type: "model.rejected", data: { proposal } });
         return false;
     }
+  }
+
+  /** Record which debrief sections are still missing ([] = complete). Kept in
+   *  the event history, so it survives between requests. */
+  recordDebriefPending(pending: string[]): void {
+    this.log({ atMin: this.state.timeElapsedMin, actor: "engine", type: "system.note", data: { debriefPending: pending } });
+  }
+
+  /** Sections the last debrief is still missing ([] if complete or never partial). */
+  debriefPending(): string[] {
+    const h = this.state.eventHistory;
+    for (let i = h.length - 1; i >= 0; i--) {
+      const p = (h[i].data as Record<string, unknown> | undefined)?.debriefPending;
+      if (h[i].type === "system.note" && Array.isArray(p)) return p.map(String);
+    }
+    return [];
   }
 
   // ---- internals -----------------------------------------------------------

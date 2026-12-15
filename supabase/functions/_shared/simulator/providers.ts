@@ -77,7 +77,10 @@ export class OpenAITextProvider implements TextModelProvider {
     if (req.maxTokens ?? spec.maxTokens) body.max_completion_tokens = req.maxTokens ?? spec.maxTokens;
     if (req.json) body.response_format = { type: "json_object" };
 
-    const timeoutMs = (req.maxTokens ?? spec.maxTokens ?? 0) >= 12000 ? 45_000 : 15_000;
+    // A caller-set deadline is enforced by the router; the network timeout sits
+    // just past it so the request is still cancelled. Otherwise unchanged.
+    const timeoutMs = req.timeoutMs ? req.timeoutMs + 2_000
+      : (req.maxTokens ?? spec.maxTokens ?? 0) >= 12000 ? 45_000 : 15_000;
     const res = await fetchWithTimeout("https://api.openai.com/v1/chat/completions", {
       method: "POST",
       headers: { Authorization: `Bearer ${this.apiKey}`, "Content-Type": "application/json" },
@@ -115,7 +118,10 @@ export class GeminiTextProvider implements TextModelProvider {
     if (req.system) body.systemInstruction = { parts: [{ text: req.system }] };
 
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${spec.model}:generateContent?key=${this.apiKey}`;
-    const timeoutMs = (req.maxTokens ?? spec.maxTokens ?? 0) >= 12000 ? 45_000 : 15_000;
+    // A caller-set deadline is enforced by the router; the network timeout sits
+    // just past it so the request is still cancelled. Otherwise unchanged.
+    const timeoutMs = req.timeoutMs ? req.timeoutMs + 2_000
+      : (req.maxTokens ?? spec.maxTokens ?? 0) >= 12000 ? 45_000 : 15_000;
     const res = await fetchWithTimeout(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
