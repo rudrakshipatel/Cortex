@@ -40,6 +40,11 @@ struct MainTabView: View {
                 .opacity(tab == i ? 1 : 0)
                 .allowsHitTesting(tab == i)
                 .zIndex(tab == i ? 1 : 0)
+                // Tabs swap instantly, like a native tab bar; only the pill in the
+                // bar slides. Cross-fading two full screens left half-faded "ghost"
+                // screens on top of each other when tabs were tapped quickly
+                // (2026-12-15 report), and was the most expensive frame to draw.
+                .animation(nil, value: tab)
                 // Only the visible tab may hide the bar.
                 .transformPreference(HideTabBarKey.self) { if tab != i { $0 = false } }
         }

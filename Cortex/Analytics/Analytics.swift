@@ -39,15 +39,13 @@ enum Analytics {
         // Crash reporting: fatal crashes are saved and sent as `$exception`
         // (level "fatal") on the next launch. (Off while Xcode's debugger is attached.)
         config.errorTrackingConfig.autoCapture = true
-        // Session replay (user decision 2026-12-13) so rage clicks / crashes come
-        // with a recording. Privacy: ALL text (labels, case content, typing) and
-        // all images are masked — recordings show layout and taps only.
-        // SwiftUI needs screenshot mode; masking still applies to it.
-        config.sessionReplay = true
-        config.sessionReplayConfig.screenshotMode = true
-        config.sessionReplayConfig.maskAllTextInputs = true
-        config.sessionReplayConfig.maskAllImages = true
-        config.sessionReplayConfig.captureNetworkTelemetry = false
+        // Session replay OFF on iPhone (user decision 2026-12-15). In posthog-ios
+        // 3.x, SwiftUI replay needs screenshot mode, which renders the whole
+        // window on the MAIN thread about once a second. That froze the app
+        // mid-animation when switching tabs quickly (seconds-long stalls on an
+        // iPhone 14 Plus). Revisit only with an SDK that captures off-main (4.x).
+        // Crash reports and events are unaffected. Android replay stays on.
+        config.sessionReplay = false
         PostHogSDK.shared.setup(config)
         started = true
     }

@@ -380,7 +380,9 @@ struct SimTreatView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var drug = ""
     @State private var dose = ""
-    @State private var route = "IV"
+    // No route preselected (was "IV": oxygen etc. went out as IV — Fix 6). An
+    // unpicked route isn't sent; the server reads one from the drug text if given.
+    @State private var route = ""
     @State private var freq = "STAT"
     @State private var duration = ""
     @State private var done = false
