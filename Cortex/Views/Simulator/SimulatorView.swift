@@ -91,10 +91,7 @@ struct SimulatorView: View {
                     // immune to any cloud re-sync) that this encounter was dismissed, so
                     // we never prompt for it again. It was already counted against the
                     // credits it already used — no refund.
-                    if let eid = resumePrompt?.encounterId {
-                        UserDefaults.standard.set(eid, forKey: Self.resumeDismissedKey)
-                    }
-                    app.clearSimInProgress()
+                    app.setSimInProgressAside()
                     resumePrompt = nil
                 }
             } message: {
@@ -108,8 +105,8 @@ struct SimulatorView: View {
         .onChange(of: store.cases.count) { _, _ in checkResume() }
         // NOTE: we deliberately do NOT re-offer to resume the moment an encounter
         // closes. Tapping the ✕ means "stop this case" — re-prompting "Continue your
-        // last case?" right after made it feel like ✕ didn't work. The resume prompt
-        // still appears on a fresh return to the Simulator tab (`checkResume` above).
+        // last case?" right after made it feel like ✕ didn't work. Opening that
+        // case again offers Continue / Start over (SimCaseDetail), as does the next launch.
         .onChange(of: app.isPro) { _, _ in Task { await store.loadCases() } }
     }
 
@@ -117,7 +114,7 @@ struct SimulatorView: View {
     /// the saved case is still in the published list (otherwise forget it).
     /// Device-local key: the encounterId the user last chose to Cancel, so it's
     /// never offered again even if the saved record is restored from the cloud.
-    private static let resumeDismissedKey = "cx.simResumeDismissed"
+    private static let resumeDismissedKey = AppState.simResumeDismissedKey
 
     private func checkResume() {
         guard !resumeChecked, store.activeCase == nil, let p = app.inProgressSim,
@@ -476,6 +473,8 @@ private struct SimCaseDetail: View {
     @Environment(\.dismiss) private var dismiss
     @State private var showPro = false
     @State private var showWeekLimit = false
+    /// Set when the player opens a case they left part-way (Continue / Start over).
+    @State private var resumeOffer: AppState.InProgressSim?
     @EnvironmentObject var sb: SupabaseService
 
     /// Begin the encounter, enforcing the Free/Pro rules:
@@ -483,6 +482,14 @@ private struct SimCaseDetail: View {
     /// • Pro players need Credits once Credits are switched on (the server
     ///   re-checks in sim_start_encounter); until then, the 30-a-week limit.
     private func startCase() {
+        // The player left THIS case part-way: offer to continue it rather than
+        // silently starting a new encounter (the launch-time prompt only runs once
+        // per Simulator tab, so after ✕ this is where they come back). Continuing
+        // re-uses the encounter, so it spends no new start / weekly slot.
+        if let p = app.resumableSim(forCase: caseItem.id) {
+            resumeOffer = p
+            return
+        }
         if !app.isPro {
             // The one free case is playable once: opening it uses it up, and
             // after that it re-locks like every other case.
@@ -585,6 +592,28 @@ private struct SimCaseDetail: View {
         .outOfCreditsSheet()
         .alert("Weekly limit reached", isPresented: $showWeekLimit) { Button("OK") {} } message: {
             Text("You've reached this week's limit of \(AppState.maxSimulatorPerWeek) simulator cases. It resets at the start of next week.")
+        }
+        .alert("Continue this case?", isPresented: Binding(
+            get: { resumeOffer != nil },
+            set: { if !$0 { resumeOffer = nil } })) {
+            Button("Continue") {
+                if let p = resumeOffer {
+                    Task {
+                        await store.resume(caseItem, encounterId: p.encounterId,
+                                           phase: SimPhase(rawValue: p.phase) ?? .history)
+                        dismiss()
+                    }
+                }
+                resumeOffer = nil
+            }
+            Button("Start over") {
+                app.setSimInProgressAside()
+                resumeOffer = nil
+                startCase()   // nothing saved now → a normal new start
+            }
+            Button("Not now", role: .cancel) { resumeOffer = nil }
+        } message: {
+            Text("You left “\(caseItem.title)” part-way. Continue where you left off, or start over from the beginning.")
         }
     }
 

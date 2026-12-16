@@ -750,6 +750,30 @@ final class AppState: ObservableObject {
     /// Drop the saved case — on completion (debrief) or when the player discards it.
     func clearSimInProgress() { inProgressSim = nil }
 
+    /// Device-local: the encounter the player last set aside (Cancel / Start
+    /// over), so it's never offered again even if the cloud restores the record.
+    static let simResumeDismissedKey = "cx.simResumeDismissed"
+
+    /// The saved left-unfinished encounter to offer when the player opens
+    /// `caseId` again, or nil to start a new one as usual. Same rules as the
+    /// launch prompt: Pro only, the same case, not an encounter set aside.
+    /// (Before 2026-12-15 opening the case again silently started a NEW
+    /// encounter and overwrote this record, so the progress was lost.)
+    func resumableSim(forCase caseId: String) -> InProgressSim? {
+        guard isPro, let p = inProgressSim, p.caseId == caseId,
+              UserDefaults.standard.string(forKey: Self.simResumeDismissedKey) != p.encounterId else { return nil }
+        return p
+    }
+
+    /// Cancel / "Start over" on a resume prompt: forget the saved encounter and
+    /// never offer it again on this device. No refund — it was charged.
+    func setSimInProgressAside() {
+        if let p = inProgressSim {
+            UserDefaults.standard.set(p.encounterId, forKey: Self.simResumeDismissedKey)
+        }
+        clearSimInProgress()
+    }
+
     /// Record that the (free) player has used their one free simulator case —
     /// set the moment the case OPENS (not when it's finished). After this the free case is Pro-locked like every other simulator case.
     /// No-op for Pro players and if already set.
