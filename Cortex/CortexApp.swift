@@ -24,6 +24,8 @@ struct CortexApp: App {
     var body: some Scene {
         WindowGroup {
             RootView()
+                // "STAGING" / "NO BACKEND" capsule in non-production builds (never in production).
+                .environmentBadge()
                 .environmentObject(app)
                 .environmentObject(store)
                 .environmentObject(notif)

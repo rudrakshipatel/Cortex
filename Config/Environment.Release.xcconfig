@@ -1,0 +1,7 @@
+// Release builds: ALWAYS production (hard-coded in Shared/Logic/AppEnvironment.swift).
+// Staging values are blanked here, never included from Staging.local.xcconfig,
+// and the app ignores them in Release anyway.
+
+CURION_STAGING_PROJECT_REF =
+CURION_STAGING_ANON_KEY =
+CURION_STAGING_REVENUECAT_KEY =

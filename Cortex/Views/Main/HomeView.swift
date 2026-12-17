@@ -682,6 +682,9 @@ struct MeView: View {
                         settingsList.padding(.top, 30)
                         Text(CX.versionLabel).font(CX.label(12)).foregroundStyle(CX.navySoft)
                             .frame(maxWidth: .infinity).padding(.top, 22)
+                        Text(SupabaseConfig.environment.displayName)
+                            .font(CX.label(10)).foregroundStyle(CX.navySoft.opacity(0.7))
+                            .frame(maxWidth: .infinity).padding(.top, 2)
                     }
                     .padding(.horizontal, 20).padding(.bottom, 28)
                 }

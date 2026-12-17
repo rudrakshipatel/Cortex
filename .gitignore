@@ -36,3 +36,6 @@ supabase/.branches/
 
 # Node dependencies (any folder)
 node_modules/
+
+# Per-developer staging backend config (Debug builds) — never commit
+Config/Staging.local.xcconfig

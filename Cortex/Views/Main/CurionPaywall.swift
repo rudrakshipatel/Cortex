@@ -169,7 +169,11 @@ struct CurionPaywall: View {
             }
         } else {
             VStack(spacing: 6) {
-                if store.loadFailed {
+                if !RevenueCatConfig.isConfigured {
+                    // Debug build without a staging RevenueCat key: purchases are off on purpose.
+                    Text("Purchases are unavailable in this build.").font(CX.body(14)).foregroundStyle(CX.ink)
+                    Text(SupabaseConfig.environment.displayName).font(CX.label(12)).foregroundStyle(CX.muted)
+                } else if store.loadFailed {
                     Text("Plans are unavailable right now.").font(CX.body(14)).foregroundStyle(CX.ink)
                     Text("Check your connection and try again.").font(CX.label(12)).foregroundStyle(CX.muted)
                 } else {

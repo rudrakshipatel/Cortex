@@ -1,0 +1,14 @@
+// Debug builds: backend environment.
+//
+// Debug builds NEVER talk to production. They use a staging Supabase project
+// only when Config/Staging.local.xcconfig (git-ignored, per developer) sets the
+// values below; otherwise the app runs with NO backend (offline) and shows a red
+// "NO BACKEND" badge. See Config/Staging.local.xcconfig.example.
+//
+// Defaults first, then the optional local file, so the local file wins.
+
+CURION_STAGING_PROJECT_REF =
+CURION_STAGING_ANON_KEY =
+CURION_STAGING_REVENUECAT_KEY =
+
+#include? "Staging.local.xcconfig"
