@@ -80,7 +80,11 @@ final class StoreManager: ObservableObject {
     // MARK: Loading
 
     func loadOfferings() async {
-        guard RevenueCatConfig.isConfigured else { loadFailed = true; return }
+        guard RevenueCatConfig.isConfigured else {
+            loadFailed = true
+            Analytics.capture("plans_load_failed", ["reason": "not_configured"])
+            return
+        }
         do {
             let offerings = try await Purchases.shared.offerings()
             // Subscriptions only — the one-time Lifetime plan is hidden (matches Android).
@@ -90,10 +94,15 @@ final class StoreManager: ObservableObject {
                 .map { ProPlan(package: $0) }
                 .sorted { $0.package.storeProduct.price < $1.package.storeProduct.price }
             loadFailed = plans.isEmpty
+            // Same event as Android: the store returned no plans at all.
+            if loadFailed { Analytics.capture("plans_load_failed", ["reason": "not_offered"]) }
             await applyTrialEligibility()
         } catch {
             plans = []
             loadFailed = true
+            let code = (error as NSError).code
+            Analytics.capture("plans_load_failed", [
+                "reason": code == ErrorCode.networkError.rawValue ? "network" : "store_error", "code": code])
         }
     }
 

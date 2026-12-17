@@ -18,6 +18,9 @@ final class SimCascadeVoice: NSObject, AVAudioPlayerDelegate {
 
     /// Called on the main actor when a played reply finishes (or fails to play).
     var onPlaybackFinished: (() -> Void)?
+    /// A reply clip couldn't be decoded / played (logged as `voice_failed`
+    /// stage "playback"; playback carries on with the next clip).
+    var onPlaybackError: (() -> Void)?
 
     /// Live audio levels (0…1) for the waveform, both fired on the main actor:
     /// `onInputLevel` while the doctor records (fallback mic path), `onOutputLevel`
@@ -231,10 +234,11 @@ final class SimCascadeVoice: NSObject, AVAudioPlayerDelegate {
         queueActive = false
         do {
             let p = try makePlayer(data)
-            guard p.play() else { onPlaybackFinished?(); return }
+            guard p.play() else { onPlaybackError?(); onPlaybackFinished?(); return }
             player = p
             startOutputMetering()
         } catch {
+            onPlaybackError?()
             onPlaybackFinished?()
         }
     }
@@ -275,8 +279,8 @@ final class SimCascadeVoice: NSObject, AVAudioPlayerDelegate {
         let data = playQueue.removeFirst()
         do {
             let p = try makePlayer(data)
-            if p.play() { player = p; startOutputMetering() } else { advanceQueue() }
-        } catch { advanceQueue() }
+            if p.play() { player = p; startOutputMetering() } else { onPlaybackError?(); advanceQueue() }
+        } catch { onPlaybackError?(); advanceQueue() }
     }
 
     private func finishQueue() {
@@ -304,6 +308,6 @@ final class SimCascadeVoice: NSObject, AVAudioPlayerDelegate {
         Task { @MainActor in self.playbackDidFinish() }
     }
     nonisolated func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: Error?) {
-        Task { @MainActor in self.playbackDidFinish() }
+        Task { @MainActor in self.onPlaybackError?(); self.playbackDidFinish() }
     }
 }
