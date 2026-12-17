@@ -39,6 +39,8 @@ struct MainTabView: View {
             view
                 .opacity(tab == i ? 1 : 0)
                 .allowsHitTesting(tab == i)
+                // A hidden tab stays alive but must not keep animating unseen.
+                .environment(\.cxAnimationsLive, tab == i)
                 .zIndex(tab == i ? 1 : 0)
                 // Tabs swap instantly, like a native tab bar; only the pill in the
                 // bar slides. Cross-fading two full screens left half-faded "ghost"

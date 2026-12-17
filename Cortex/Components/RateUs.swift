@@ -313,7 +313,7 @@ struct WardApplauseView: View {
 
     /// Falling confetti stars on the thank-you state.
     private func confetti(sx: CGFloat, sy: CGFloat, k: CGFloat) -> some View {
-        TimelineView(.animation) { tl in
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { tl in
             Canvas { ctx, size in
                 let t = tl.date.timeIntervalSinceReferenceDate
                 for (i, p) in ConfettiStar.all.enumerated() {
