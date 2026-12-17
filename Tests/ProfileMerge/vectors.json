@@ -1,0 +1,1384 @@
+[
+ {
+  "name": "only local changed → local",
+  "base": {
+   "coins": 500,
+   "lifetimeXP": 10
+  },
+  "local": {
+   "coins": 400,
+   "lifetimeXP": 10
+  },
+  "server": {
+   "coins": 500,
+   "lifetimeXP": 10
+  },
+  "expected": {
+   "coins": 400,
+   "lifetimeXP": 10
+  }
+ },
+ {
+  "name": "only server changed → server",
+  "base": {
+   "coins": 500
+  },
+  "local": {
+   "coins": 500
+  },
+  "server": {
+   "coins": 650
+  },
+  "expected": {
+   "coins": 650
+  }
+ },
+ {
+  "name": "counters add both devices' gains",
+  "base": {
+   "lifetimeXP": 100,
+   "casesSolved": 3,
+   "gold": 1
+  },
+  "local": {
+   "lifetimeXP": 130,
+   "casesSolved": 4,
+   "gold": 1
+  },
+  "server": {
+   "lifetimeXP": 150,
+   "casesSolved": 5,
+   "gold": 2
+  },
+  "expected": {
+   "lifetimeXP": 180,
+   "casesSolved": 6,
+   "gold": 2
+  }
+ },
+ {
+  "name": "coins spent on both devices",
+  "base": {
+   "coins": 500
+  },
+  "local": {
+   "coins": 400
+  },
+  "server": {
+   "coins": 450
+  },
+  "expected": {
+   "coins": 350
+  }
+ },
+ {
+  "name": "counter never below zero",
+  "base": {
+   "coins": 100
+  },
+  "local": {
+   "coins": 0
+  },
+  "server": {
+   "coins": 20
+  },
+  "expected": {
+   "coins": 0
+  }
+ },
+ {
+  "name": "sets are unioned (server order, then local extras)",
+  "base": {
+   "solvedCaseIDs": [
+    "a"
+   ]
+  },
+  "local": {
+   "solvedCaseIDs": [
+    "a",
+    "c"
+   ]
+  },
+  "server": {
+   "solvedCaseIDs": [
+    "a",
+    "b"
+   ]
+  },
+  "expected": {
+   "solvedCaseIDs": [
+    "a",
+    "b",
+    "c"
+   ]
+  }
+ },
+ {
+  "name": "a removal on one side only is kept",
+  "base": {
+   "solvedCaseIDs": [
+    "a",
+    "b"
+   ]
+  },
+  "local": {
+   "solvedCaseIDs": [
+    "a"
+   ]
+  },
+  "server": {
+   "solvedCaseIDs": [
+    "a",
+    "b"
+   ]
+  },
+  "expected": {
+   "solvedCaseIDs": [
+    "a"
+   ]
+  }
+ },
+ {
+  "name": "max fields",
+  "base": {
+   "highestStreak": 5,
+   "lastActiveEpochDay": 100
+  },
+  "local": {
+   "highestStreak": 7,
+   "lastActiveEpochDay": 103
+  },
+  "server": {
+   "highestStreak": 6,
+   "lastActiveEpochDay": 104
+  },
+  "expected": {
+   "highestStreak": 7,
+   "lastActiveEpochDay": 104
+  }
+ },
+ {
+  "name": "streak follows the later active day",
+  "base": {
+   "streak": 3,
+   "lastActiveEpochDay": 100
+  },
+  "local": {
+   "streak": 1,
+   "lastActiveEpochDay": 105
+  },
+  "server": {
+   "streak": 5,
+   "lastActiveEpochDay": 102
+  },
+  "expected": {
+   "streak": 1,
+   "lastActiveEpochDay": 105
+  }
+ },
+ {
+  "name": "streak same day → max",
+  "base": {
+   "streak": 3,
+   "lastActiveEpochDay": 100
+  },
+  "local": {
+   "streak": 4,
+   "lastActiveEpochDay": 101
+  },
+  "server": {
+   "streak": 4,
+   "lastActiveEpochDay": 101
+  },
+  "expected": {
+   "streak": 4,
+   "lastActiveEpochDay": 101
+  }
+ },
+ {
+  "name": "weekly XP: newer league week wins",
+  "base": {
+   "weeklyXP": 500,
+   "lastLeagueWeek": 10
+  },
+  "local": {
+   "weeklyXP": 20,
+   "lastLeagueWeek": 11
+  },
+  "server": {
+   "weeklyXP": 600,
+   "lastLeagueWeek": 10
+  },
+  "expected": {
+   "weeklyXP": 20,
+   "lastLeagueWeek": 11
+  }
+ },
+ {
+  "name": "weekly XP: same week → both gains",
+  "base": {
+   "weeklyXP": 500,
+   "lastLeagueWeek": 10
+  },
+  "local": {
+   "weeklyXP": 550,
+   "lastLeagueWeek": 10
+  },
+  "server": {
+   "weeklyXP": 600,
+   "lastLeagueWeek": 10
+  },
+  "expected": {
+   "weeklyXP": 650,
+   "lastLeagueWeek": 10
+  }
+ },
+ {
+  "name": "nested sim block",
+  "base": {
+   "sim": {
+    "freeSimCaseUsed": false,
+    "simCasesThisWeek": 1,
+    "lastSimWeek": 7,
+    "solvedSimCaseIDs": [
+     "x"
+    ],
+    "inProgressSim": null
+   }
+  },
+  "local": {
+   "sim": {
+    "freeSimCaseUsed": true,
+    "simCasesThisWeek": 2,
+    "lastSimWeek": 7,
+    "solvedSimCaseIDs": [
+     "x",
+     "y"
+    ],
+    "inProgressSim": {
+     "encounterId": "e2",
+     "caseId": "c2",
+     "title": "t",
+     "phase": "history"
+    }
+   }
+  },
+  "server": {
+   "sim": {
+    "freeSimCaseUsed": false,
+    "simCasesThisWeek": 3,
+    "lastSimWeek": 7,
+    "solvedSimCaseIDs": [
+     "x",
+     "z"
+    ],
+    "inProgressSim": null
+   }
+  },
+  "expected": {
+   "sim": {
+    "freeSimCaseUsed": true,
+    "simCasesThisWeek": 4,
+    "lastSimWeek": 7,
+    "solvedSimCaseIDs": [
+     "x",
+     "z",
+     "y"
+    ],
+    "inProgressSim": {
+     "encounterId": "e2",
+     "caseId": "c2",
+     "title": "t",
+     "phase": "history"
+    }
+   }
+  }
+ },
+ {
+  "name": "sim week rolled on one device",
+  "base": {
+   "sim": {
+    "simCasesThisWeek": 3,
+    "lastSimWeek": 7
+   }
+  },
+  "local": {
+   "sim": {
+    "simCasesThisWeek": 4,
+    "lastSimWeek": 7
+   }
+  },
+  "server": {
+   "sim": {
+    "simCasesThisWeek": 1,
+    "lastSimWeek": 8
+   }
+  },
+  "expected": {
+   "sim": {
+    "simCasesThisWeek": 1,
+    "lastSimWeek": 8
+   }
+  }
+ },
+ {
+  "name": "maps of counters merge per key (new keys too)",
+  "base": {
+   "specialtySolved": {
+    "cardio": 2
+   }
+  },
+  "local": {
+   "specialtySolved": {
+    "cardio": 3,
+    "renal": 1
+   }
+  },
+  "server": {
+   "specialtySolved": {
+    "cardio": 4,
+    "neuro": 2
+   }
+  },
+  "expected": {
+   "specialtySolved": {
+    "cardio": 5,
+    "neuro": 2,
+    "renal": 1
+   }
+  }
+ },
+ {
+  "name": "trophies keep the best",
+  "base": {
+   "caseTrophies": {
+    "a": 1
+   }
+  },
+  "local": {
+   "caseTrophies": {
+    "a": 3
+   }
+  },
+  "server": {
+   "caseTrophies": {
+    "a": 2,
+    "b": 1
+   }
+  },
+  "expected": {
+   "caseTrophies": {
+    "a": 3,
+    "b": 1
+   }
+  }
+ },
+ {
+  "name": "append-only history keeps both new points",
+  "base": {
+   "scoreHistory": [
+    {
+     "cases": 1,
+     "score": 60
+    }
+   ]
+  },
+  "local": {
+   "scoreHistory": [
+    {
+     "cases": 1,
+     "score": 60
+    },
+    {
+     "cases": 2,
+     "score": 70
+    }
+   ]
+  },
+  "server": {
+   "scoreHistory": [
+    {
+     "cases": 1,
+     "score": 60
+    },
+    {
+     "cases": 2,
+     "score": 80
+    }
+   ]
+  },
+  "expected": {
+   "scoreHistory": [
+    {
+     "cases": 1,
+     "score": 60
+    },
+    {
+     "cases": 2,
+     "score": 80
+    },
+    {
+     "cases": 2,
+     "score": 70
+    }
+   ]
+  }
+ },
+ {
+  "name": "doubles list (avgHistory) appends",
+  "base": {
+   "avgHistory": [
+    70.5
+   ]
+  },
+  "local": {
+   "avgHistory": [
+    70.5,
+    72.0
+   ]
+  },
+  "server": {
+   "avgHistory": [
+    70.5,
+    72.0,
+    71.0
+   ]
+  },
+  "expected": {
+   "avgHistory": [
+    70.5,
+    72.0,
+    71.0,
+    72.0
+   ]
+  }
+ },
+ {
+  "name": "newest-first notes prepend",
+  "base": {
+   "competencies": {
+    "notes": {
+     "history": [
+      "old"
+     ]
+    }
+   }
+  },
+  "local": {
+   "competencies": {
+    "notes": {
+     "history": [
+      "L",
+      "old"
+     ]
+    }
+   }
+  },
+  "server": {
+   "competencies": {
+    "notes": {
+     "history": [
+      "S",
+      "old"
+     ]
+    }
+   }
+  },
+  "expected": {
+   "competencies": {
+    "notes": {
+     "history": [
+      "L",
+      "S",
+      "old"
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "trimmed list (no common prefix/suffix) → longer side",
+  "base": {
+   "avgHistory": [
+    1,
+    2,
+    3
+   ]
+  },
+  "local": {
+   "avgHistory": [
+    2,
+    3,
+    4
+   ]
+  },
+  "server": {
+   "avgHistory": [
+    9,
+    8
+   ]
+  },
+  "expected": {
+   "avgHistory": [
+    2,
+    3,
+    4
+   ]
+  }
+ },
+ {
+  "name": "competency totals: both devices' gains add, even when the values happen to be identical (v2)",
+  "base": {
+   "competencies": {
+    "sums": {
+     "history": 100
+    },
+    "counts": {
+     "history": 2
+    },
+    "cases": 2,
+    "criteria": {
+     "c1": {
+      "competency": "history",
+      "label": "L",
+      "sum": 4,
+      "count": 2
+     }
+    }
+   }
+  },
+  "local": {
+   "competencies": {
+    "sums": {
+     "history": 160
+    },
+    "counts": {
+     "history": 3
+    },
+    "cases": 3,
+    "criteria": {
+     "c1": {
+      "competency": "history",
+      "label": "L",
+      "sum": 7,
+      "count": 3
+     }
+    }
+   }
+  },
+  "server": {
+   "competencies": {
+    "sums": {
+     "history": 180
+    },
+    "counts": {
+     "history": 3
+    },
+    "cases": 3,
+    "criteria": {
+     "c1": {
+      "competency": "history",
+      "label": "L",
+      "sum": 8,
+      "count": 3
+     }
+    }
+   }
+  },
+  "expected": {
+   "competencies": {
+    "sums": {
+     "history": 240
+    },
+    "counts": {
+     "history": 4
+    },
+    "cases": 4,
+    "criteria": {
+     "c1": {
+      "competency": "history",
+      "label": "L",
+      "sum": 11,
+      "count": 4
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "text both changed → this device's value",
+  "base": {
+   "displayName": "A"
+  },
+  "local": {
+   "displayName": "B"
+  },
+  "server": {
+   "displayName": "C"
+  },
+  "expected": {
+   "displayName": "B"
+  }
+ },
+ {
+  "name": "unknown keys from the other app survive",
+  "base": {
+   "coins": 1,
+   "position": "FY1"
+  },
+  "local": {
+   "coins": 2,
+   "position": "FY1"
+  },
+  "server": {
+   "coins": 1,
+   "position": "FY2",
+   "caseXP": {
+    "a": 5
+   }
+  },
+  "expected": {
+   "coins": 2,
+   "position": "FY2",
+   "caseXP": {
+    "a": 5
+   }
+  }
+ },
+ {
+  "name": "no base (first sync of a device that played offline) → counters add",
+  "base": null,
+  "local": {
+   "lifetimeXP": 30,
+   "solvedCaseIDs": [
+    "a"
+   ]
+  },
+  "server": {
+   "lifetimeXP": 100,
+   "solvedCaseIDs": [
+    "b"
+   ]
+  },
+  "expected": {
+   "lifetimeXP": 130,
+   "solvedCaseIDs": [
+    "b",
+    "a"
+   ]
+  }
+ },
+ {
+  "name": "energy follows the later timestamp",
+  "base": {
+   "life": 50.0,
+   "lastEnergyTS": 1000.0
+  },
+  "local": {
+   "life": 40.0,
+   "lastEnergyTS": 1100.0
+  },
+  "server": {
+   "life": 70.0,
+   "lastEnergyTS": 1050.0
+  },
+  "expected": {
+   "life": 40.0,
+   "lastEnergyTS": 1100.0
+  }
+ },
+ {
+  "name": "identical changes stay single",
+  "base": {
+   "coins": 500,
+   "solvedCaseIDs": [
+    "a"
+   ]
+  },
+  "local": {
+   "coins": 450,
+   "solvedCaseIDs": [
+    "a",
+    "b"
+   ]
+  },
+  "server": {
+   "coins": 450,
+   "solvedCaseIDs": [
+    "a",
+    "b"
+   ]
+  },
+  "expected": {
+   "coins": 450,
+   "solvedCaseIDs": [
+    "a",
+    "b"
+   ]
+  }
+ },
+ {
+  "name": "retried save that already landed (server == local) is not counted twice",
+  "base": {
+   "lifetimeXP": 100,
+   "coins": 500
+  },
+  "local": {
+   "lifetimeXP": 130,
+   "coins": 480
+  },
+  "server": {
+   "lifetimeXP": 130,
+   "coins": 480
+  },
+  "expected": {
+   "lifetimeXP": 130,
+   "coins": 480
+  }
+ },
+ {
+  "name": "different counts on both sides add",
+  "base": {
+   "competencies": {
+    "counts": {
+     "history": 2
+    },
+    "cases": 2
+   }
+  },
+  "local": {
+   "competencies": {
+    "counts": {
+     "history": 3
+    },
+    "cases": 3
+   }
+  },
+  "server": {
+   "competencies": {
+    "counts": {
+     "history": 4
+    },
+    "cases": 4
+   }
+  },
+  "expected": {
+   "competencies": {
+    "counts": {
+     "history": 5
+    },
+    "cases": 5
+   }
+  }
+ },
+ {
+  "name": "v2: two devices finish DIFFERENT cases offline worth the SAME XP → both count",
+  "base": {
+   "lifetimeXP": 100,
+   "casesFinished": 4,
+   "casesSolved": 4,
+   "solvedCaseIDs": [
+    "a"
+   ],
+   "caseCompletedAt": {
+    "a": 1000
+   }
+  },
+  "local": {
+   "lifetimeXP": 130,
+   "casesFinished": 5,
+   "casesSolved": 5,
+   "solvedCaseIDs": [
+    "a",
+    "b"
+   ],
+   "caseCompletedAt": {
+    "a": 1000,
+    "b": 2000
+   }
+  },
+  "server": {
+   "lifetimeXP": 130,
+   "casesFinished": 5,
+   "casesSolved": 5,
+   "solvedCaseIDs": [
+    "a",
+    "c"
+   ],
+   "caseCompletedAt": {
+    "a": 1000,
+    "c": 2100
+   }
+  },
+  "expected": {
+   "lifetimeXP": 160,
+   "casesFinished": 6,
+   "casesSolved": 6,
+   "solvedCaseIDs": [
+    "a",
+    "c",
+    "b"
+   ],
+   "caseCompletedAt": {
+    "a": 1000,
+    "c": 2100,
+    "b": 2000
+   }
+  }
+ },
+ {
+  "name": "v2: identical weekly XP gains in the same week → both count",
+  "base": {
+   "lastLeagueWeek": 51,
+   "weeklyXP": 40,
+   "leagueCasesThisWeek": 2,
+   "activeDays": [
+    1
+   ]
+  },
+  "local": {
+   "lastLeagueWeek": 51,
+   "weeklyXP": 70,
+   "leagueCasesThisWeek": 3,
+   "activeDays": [
+    1,
+    2
+   ]
+  },
+  "server": {
+   "lastLeagueWeek": 51,
+   "weeklyXP": 70,
+   "leagueCasesThisWeek": 3,
+   "activeDays": [
+    1,
+    3
+   ]
+  },
+  "expected": {
+   "lastLeagueWeek": 51,
+   "weeklyXP": 100,
+   "leagueCasesThisWeek": 4,
+   "activeDays": [
+    1,
+    3,
+    2
+   ]
+  }
+ },
+ {
+  "name": "v2: specialty counts from two different first solves add (identical maps on both sides)",
+  "base": {
+   "specialtySolved": {
+    "cardio": 4
+   },
+   "solvedCaseIDs": [
+    "a"
+   ]
+  },
+  "local": {
+   "specialtySolved": {
+    "cardio": 5
+   },
+   "solvedCaseIDs": [
+    "a",
+    "b"
+   ],
+   "_awards": {
+    "solve:b": {
+     "d": 20440,
+     "v": {
+      "specialtySolved": {
+       "cardio": 1
+      }
+     }
+    }
+   }
+  },
+  "server": {
+   "specialtySolved": {
+    "cardio": 5
+   },
+   "solvedCaseIDs": [
+    "a",
+    "c"
+   ],
+   "_awards": {
+    "solve:c": {
+     "d": 20440,
+     "v": {
+      "specialtySolved": {
+       "cardio": 1
+      }
+     }
+    }
+   }
+  },
+  "expected": {
+   "specialtySolved": {
+    "cardio": 6
+   },
+   "solvedCaseIDs": [
+    "a",
+    "c",
+    "b"
+   ],
+   "_awards": {
+    "solve:c": {
+     "d": 20440,
+     "v": {
+      "specialtySolved": {
+       "cardio": 1
+      }
+     }
+    },
+    "solve:b": {
+     "d": 20440,
+     "v": {
+      "specialtySolved": {
+       "cardio": 1
+      }
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "v2: the SAME case first-solved on both devices: both plays count, the specialty counts once",
+  "base": {
+   "lifetimeXP": 100,
+   "casesSolved": 3,
+   "specialtySolved": {
+    "cardio": 3
+   },
+   "solvedCaseIDs": []
+  },
+  "local": {
+   "lifetimeXP": 125,
+   "casesSolved": 4,
+   "specialtySolved": {
+    "cardio": 4
+   },
+   "solvedCaseIDs": [
+    "x"
+   ],
+   "_awards": {
+    "solve:x": {
+     "d": 20440,
+     "v": {
+      "specialtySolved": {
+       "cardio": 1
+      }
+     }
+    }
+   }
+  },
+  "server": {
+   "lifetimeXP": 140,
+   "casesSolved": 4,
+   "specialtySolved": {
+    "cardio": 4
+   },
+   "solvedCaseIDs": [
+    "x"
+   ],
+   "_awards": {
+    "solve:x": {
+     "d": 20440,
+     "v": {
+      "specialtySolved": {
+       "cardio": 1
+      }
+     }
+    }
+   }
+  },
+  "expected": {
+   "lifetimeXP": 165,
+   "casesSolved": 5,
+   "specialtySolved": {
+    "cardio": 4
+   },
+   "solvedCaseIDs": [
+    "x"
+   ],
+   "_awards": {
+    "solve:x": {
+     "d": 20440,
+     "v": {
+      "specialtySolved": {
+       "cardio": 1
+      }
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "v2: daily streak reward granted for the same day on both devices → once (server's grant kept)",
+  "base": {
+   "coins": 1000,
+   "streakFreezes": 2,
+   "lastActiveEpochDay": 20438,
+   "streak": 5
+  },
+  "local": {
+   "coins": 1100,
+   "streakFreezes": 1,
+   "lastActiveEpochDay": 20440,
+   "streak": 6,
+   "_awards": {
+    "daily:20440": {
+     "d": 20440,
+     "v": {
+      "coins": 100,
+      "streakFreezes": -1
+     }
+    }
+   }
+  },
+  "server": {
+   "coins": 1100,
+   "streakFreezes": 1,
+   "lastActiveEpochDay": 20440,
+   "streak": 6,
+   "_awards": {
+    "daily:20440": {
+     "d": 20440,
+     "v": {
+      "coins": 100,
+      "streakFreezes": -1
+     }
+    }
+   }
+  },
+  "expected": {
+   "coins": 1100,
+   "streakFreezes": 1,
+   "lastActiveEpochDay": 20440,
+   "streak": 6,
+   "_awards": {
+    "daily:20440": {
+     "d": 20440,
+     "v": {
+      "coins": 100,
+      "streakFreezes": -1
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "v2: daily reward on both devices + different case XP on each → reward once, XP both",
+  "base": {
+   "coins": 1000,
+   "lifetimeXP": 200,
+   "lastActiveEpochDay": 20439
+  },
+  "local": {
+   "coins": 1100,
+   "lifetimeXP": 230,
+   "lastActiveEpochDay": 20440,
+   "_awards": {
+    "daily:20440": {
+     "d": 20440,
+     "v": {
+      "coins": 100
+     }
+    }
+   }
+  },
+  "server": {
+   "coins": 1600,
+   "lifetimeXP": 250,
+   "lastActiveEpochDay": 20440,
+   "_awards": {
+    "daily:20440": {
+     "d": 20440,
+     "v": {
+      "coins": 600
+     }
+    }
+   }
+  },
+  "expected": {
+   "coins": 1600,
+   "lifetimeXP": 280,
+   "lastActiveEpochDay": 20440,
+   "_awards": {
+    "daily:20440": {
+     "d": 20440,
+     "v": {
+      "coins": 600
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "v2: mastery reward reached on both devices → paid once",
+  "base": {
+   "coins": 2000,
+   "specialtySolved": {
+    "cardio": 9
+   }
+  },
+  "local": {
+   "coins": 2500,
+   "specialtySolved": {
+    "cardio": 10
+   },
+   "_awards": {
+    "solve:p": {
+     "d": 1,
+     "v": {
+      "specialtySolved": {
+       "cardio": 1
+      }
+     }
+    },
+    "mastery:cardio:1": {
+     "d": 1,
+     "v": {
+      "coins": 500
+     }
+    }
+   }
+  },
+  "server": {
+   "coins": 2500,
+   "specialtySolved": {
+    "cardio": 10
+   },
+   "_awards": {
+    "solve:q": {
+     "d": 1,
+     "v": {
+      "specialtySolved": {
+       "cardio": 1
+      }
+     }
+    },
+    "mastery:cardio:1": {
+     "d": 1,
+     "v": {
+      "coins": 500
+     }
+    }
+   }
+  },
+  "expected": {
+   "coins": 2500,
+   "specialtySolved": {
+    "cardio": 11
+   },
+   "_awards": {
+    "solve:q": {
+     "d": 1,
+     "v": {
+      "specialtySolved": {
+       "cardio": 1
+      }
+     }
+    },
+    "mastery:cardio:1": {
+     "d": 1,
+     "v": {
+      "coins": 500
+     }
+    },
+    "solve:p": {
+     "d": 1,
+     "v": {
+      "specialtySolved": {
+       "cardio": 1
+      }
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "v2: a reward already in the base (merged earlier) is never subtracted again",
+  "base": {
+   "coins": 1100,
+   "_awards": {
+    "daily:20440": {
+     "d": 20440,
+     "v": {
+      "coins": 100
+     }
+    }
+   }
+  },
+  "local": {
+   "coins": 1150,
+   "_awards": {
+    "daily:20440": {
+     "d": 20440,
+     "v": {
+      "coins": 100
+     }
+    }
+   }
+  },
+  "server": {
+   "coins": 1100,
+   "lifetimeXP": 5,
+   "_awards": {
+    "daily:20440": {
+     "d": 20440,
+     "v": {
+      "coins": 100
+     }
+    }
+   }
+  },
+  "expected": {
+   "coins": 1150,
+   "lifetimeXP": 5,
+   "_awards": {
+    "daily:20440": {
+     "d": 20440,
+     "v": {
+      "coins": 100
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "v2: reward entries are unioned (a missing one is 'not seen yet'); old ones are pruned by each client before upload",
+  "base": {
+   "coins": 10,
+   "_awards": {
+    "daily:1": {
+     "d": 1,
+     "v": {
+      "coins": 100
+     }
+    },
+    "daily:200": {
+     "d": 200,
+     "v": {
+      "coins": 100
+     }
+    }
+   }
+  },
+  "local": {
+   "coins": 10,
+   "_awards": {
+    "daily:200": {
+     "d": 200,
+     "v": {
+      "coins": 100
+     }
+    }
+   }
+  },
+  "server": {
+   "coins": 20,
+   "_awards": {
+    "daily:1": {
+     "d": 1,
+     "v": {
+      "coins": 100
+     }
+    },
+    "daily:200": {
+     "d": 200,
+     "v": {
+      "coins": 100
+     }
+    }
+   }
+  },
+  "expected": {
+   "coins": 20,
+   "_awards": {
+    "daily:1": {
+     "d": 1,
+     "v": {
+      "coins": 100
+     }
+    },
+    "daily:200": {
+     "d": 200,
+     "v": {
+      "coins": 100
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "v2: save ids — each device's newest entry wins, other devices' entries are kept",
+  "base": {
+   "_sync": {
+    "saves": {
+     "dA": {
+      "id": "a1",
+      "n": 1
+     },
+     "dB": {
+      "id": "b1",
+      "n": 1
+     }
+    }
+   }
+  },
+  "local": {
+   "lifetimeXP": 1,
+   "_sync": {
+    "saves": {
+     "dA": {
+      "id": "a2",
+      "n": 2
+     },
+     "dB": {
+      "id": "b1",
+      "n": 1
+     }
+    }
+   }
+  },
+  "server": {
+   "lifetimeXP": 2,
+   "_sync": {
+    "saves": {
+     "dA": {
+      "id": "a1",
+      "n": 1
+     },
+     "dB": {
+      "id": "b2",
+      "n": 2
+     },
+     "dC": {
+      "id": "c1",
+      "n": 1
+     }
+    }
+   }
+  },
+  "expected": {
+   "lifetimeXP": 3,
+   "_sync": {
+    "saves": {
+     "dA": {
+      "id": "a2",
+      "n": 2
+     },
+     "dB": {
+      "id": "b2",
+      "n": 2
+     },
+     "dC": {
+      "id": "c1",
+      "n": 1
+     }
+    }
+   }
+  }
+ }
+]

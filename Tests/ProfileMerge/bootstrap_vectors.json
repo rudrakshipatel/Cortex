@@ -1,0 +1,483 @@
+[
+ {
+  "name": "local is ahead of the server (offline play never uploaded by the old build) \u2192 local kept",
+  "local": {
+   "lifetimeXP": 160,
+   "coins": 1000,
+   "casesFinished": 12,
+   "solvedCaseIDs": [
+    "a",
+    "b",
+    "c"
+   ],
+   "caseCompletedAt": {
+    "a": 100,
+    "b": 200,
+    "c": 300
+   },
+   "lastActiveEpochDay": 20430,
+   "streak": 3
+  },
+  "candidates": [
+   {
+    "version": 7,
+    "state": {
+     "lifetimeXP": 100,
+     "coins": 1000,
+     "casesFinished": 10,
+     "solvedCaseIDs": [
+      "a",
+      "b"
+     ],
+     "caseCompletedAt": {
+      "a": 100,
+      "b": 200
+     },
+     "lastActiveEpochDay": 20430,
+     "streak": 3
+    }
+   }
+  ],
+  "expectedBaseVersion": 7,
+  "expected": {
+   "lifetimeXP": 160,
+   "coins": 1000,
+   "casesFinished": 12,
+   "solvedCaseIDs": [
+    "a",
+    "b",
+    "c"
+   ],
+   "caseCompletedAt": {
+    "a": 100,
+    "b": 200,
+    "c": 300
+   },
+   "lastActiveEpochDay": 20430,
+   "streak": 3
+  }
+ },
+ {
+  "name": "server is ahead (another device played; this device had nothing unsynced) \u2192 server kept",
+  "local": {
+   "lifetimeXP": 100,
+   "coins": 1000,
+   "casesFinished": 10,
+   "solvedCaseIDs": [
+    "a",
+    "b"
+   ],
+   "caseCompletedAt": {
+    "a": 100,
+    "b": 200
+   },
+   "lastActiveEpochDay": 20430,
+   "streak": 3
+  },
+  "candidates": [
+   {
+    "version": 9,
+    "state": {
+     "lifetimeXP": 150,
+     "coins": 1000,
+     "casesFinished": 11,
+     "solvedCaseIDs": [
+      "a",
+      "b"
+     ],
+     "caseCompletedAt": {
+      "a": 100,
+      "b": 250
+     },
+     "lastActiveEpochDay": 20430,
+     "streak": 3
+    }
+   },
+   {
+    "version": 7,
+    "state": {
+     "lifetimeXP": 100,
+     "coins": 1000,
+     "casesFinished": 10,
+     "solvedCaseIDs": [
+      "a",
+      "b"
+     ],
+     "caseCompletedAt": {
+      "a": 100,
+      "b": 200
+     },
+     "lastActiveEpochDay": 20430,
+     "streak": 3
+    }
+   }
+  ],
+  "expectedBaseVersion": 7,
+  "expected": {
+   "lifetimeXP": 150,
+   "coins": 1000,
+   "casesFinished": 11,
+   "solvedCaseIDs": [
+    "a",
+    "b"
+   ],
+   "caseCompletedAt": {
+    "a": 100,
+    "b": 250
+   },
+   "lastActiveEpochDay": 20430,
+   "streak": 3
+  }
+ },
+ {
+  "name": "diverged: old build's last upload is in the server history \u2192 exact sum of both sides",
+  "local": {
+   "lifetimeXP": 130,
+   "coins": 1000,
+   "casesFinished": 11,
+   "solvedCaseIDs": [
+    "a",
+    "b",
+    "c"
+   ],
+   "caseCompletedAt": {
+    "a": 100,
+    "b": 200,
+    "c": 300
+   },
+   "lastActiveEpochDay": 20430,
+   "streak": 3
+  },
+  "candidates": [
+   {
+    "version": 9,
+    "state": {
+     "lifetimeXP": 150,
+     "coins": 1000,
+     "casesFinished": 12,
+     "solvedCaseIDs": [
+      "a",
+      "b",
+      "d"
+     ],
+     "caseCompletedAt": {
+      "a": 100,
+      "b": 200,
+      "d": 310
+     },
+     "lastActiveEpochDay": 20430,
+     "streak": 3
+    }
+   },
+   {
+    "version": 8,
+    "state": {
+     "lifetimeXP": 120,
+     "coins": 1000,
+     "casesFinished": 11,
+     "solvedCaseIDs": [
+      "a",
+      "b",
+      "d"
+     ],
+     "caseCompletedAt": {
+      "a": 100,
+      "b": 200,
+      "d": 310
+     },
+     "lastActiveEpochDay": 20430,
+     "streak": 3
+    }
+   },
+   {
+    "version": 7,
+    "state": {
+     "lifetimeXP": 100,
+     "coins": 1000,
+     "casesFinished": 10,
+     "solvedCaseIDs": [
+      "a",
+      "b"
+     ],
+     "caseCompletedAt": {
+      "a": 100,
+      "b": 200
+     },
+     "lastActiveEpochDay": 20430,
+     "streak": 3
+    }
+   }
+  ],
+  "expectedBaseVersion": 7,
+  "expected": {
+   "lifetimeXP": 180,
+   "coins": 1000,
+   "casesFinished": 13,
+   "solvedCaseIDs": [
+    "a",
+    "b",
+    "d",
+    "c"
+   ],
+   "caseCompletedAt": {
+    "a": 100,
+    "b": 200,
+    "d": 310,
+    "c": 300
+   },
+   "lastActiveEpochDay": 20430,
+   "streak": 3
+  }
+ },
+ {
+  "name": "diverged, no usable history (older than the kept versions) \u2192 no inflation; larger side per counter, everything identified kept",
+  "local": {
+   "lifetimeXP": 130,
+   "coins": 1000,
+   "casesFinished": 11,
+   "solvedCaseIDs": [
+    "a",
+    "b",
+    "c"
+   ],
+   "caseCompletedAt": {
+    "a": 100,
+    "b": 200,
+    "c": 300
+   },
+   "lastActiveEpochDay": 20430,
+   "streak": 3
+  },
+  "candidates": [
+   {
+    "version": 9,
+    "state": {
+     "lifetimeXP": 150,
+     "coins": 1000,
+     "casesFinished": 12,
+     "solvedCaseIDs": [
+      "a",
+      "b",
+      "d"
+     ],
+     "caseCompletedAt": {
+      "a": 100,
+      "b": 200,
+      "d": 310
+     },
+     "lastActiveEpochDay": 20430,
+     "streak": 3
+    }
+   }
+  ],
+  "expectedBaseVersion": null,
+  "expected": {
+   "lifetimeXP": 150,
+   "coins": 1000,
+   "casesFinished": 12,
+   "solvedCaseIDs": [
+    "a",
+    "b",
+    "d",
+    "c"
+   ],
+   "caseCompletedAt": {
+    "a": 100,
+    "b": 200,
+    "d": 310,
+    "c": 300
+   },
+   "lastActiveEpochDay": 20430,
+   "streak": 3
+  },
+  "expectedShortfall": {
+   "lifetimeXP": {
+    "local": 130,
+    "server": 150
+   },
+   "casesFinished": {
+    "local": 11,
+    "server": 12
+   }
+  }
+ },
+ {
+  "name": "a later version with a coincidentally lower XP is NOT taken as the base (its case timestamp is newer than local's)",
+  "local": {
+   "lifetimeXP": 200,
+   "coins": 1000,
+   "casesFinished": 12,
+   "solvedCaseIDs": [
+    "a",
+    "b",
+    "c"
+   ],
+   "caseCompletedAt": {
+    "a": 100,
+    "b": 200,
+    "c": 300
+   },
+   "lastActiveEpochDay": 20430,
+   "streak": 3
+  },
+  "candidates": [
+   {
+    "version": 9,
+    "state": {
+     "lifetimeXP": 190,
+     "coins": 1000,
+     "casesFinished": 12,
+     "solvedCaseIDs": [
+      "a",
+      "b"
+     ],
+     "caseCompletedAt": {
+      "a": 150,
+      "b": 200
+     },
+     "lastActiveEpochDay": 20430,
+     "streak": 3
+    }
+   },
+   {
+    "version": 8,
+    "state": {
+     "lifetimeXP": 140,
+     "coins": 1000,
+     "casesFinished": 11,
+     "solvedCaseIDs": [
+      "a",
+      "b"
+     ],
+     "caseCompletedAt": {
+      "a": 150,
+      "b": 200
+     },
+     "lastActiveEpochDay": 20430,
+     "streak": 3
+    }
+   },
+   {
+    "version": 7,
+    "state": {
+     "lifetimeXP": 100,
+     "coins": 1000,
+     "casesFinished": 10,
+     "solvedCaseIDs": [
+      "a",
+      "b"
+     ],
+     "caseCompletedAt": {
+      "a": 100,
+      "b": 200
+     },
+     "lastActiveEpochDay": 20430,
+     "streak": 3
+    }
+   }
+  ],
+  "expectedBaseVersion": 7,
+  "expected": {
+   "lifetimeXP": 290,
+   "coins": 1000,
+   "casesFinished": 14,
+   "solvedCaseIDs": [
+    "a",
+    "b",
+    "c"
+   ],
+   "caseCompletedAt": {
+    "a": 150,
+    "b": 200,
+    "c": 300
+   },
+   "lastActiveEpochDay": 20430,
+   "streak": 3
+  }
+ },
+ {
+  "name": "free case used on either side stays used; medals and best streak never drop",
+  "local": {
+   "lifetimeXP": 100,
+   "coins": 1000,
+   "casesFinished": 10,
+   "solvedCaseIDs": [
+    "a",
+    "b"
+   ],
+   "caseCompletedAt": {
+    "a": 100,
+    "b": 200
+   },
+   "lastActiveEpochDay": 20430,
+   "streak": 3,
+   "gold": 2,
+   "highestStreak": 9,
+   "sim": {
+    "freeSimCaseUsed": true,
+    "solvedSimCaseIDs": [
+     "s1"
+    ]
+   }
+  },
+  "candidates": [
+   {
+    "version": 5,
+    "state": {
+     "lifetimeXP": 100,
+     "coins": 1000,
+     "casesFinished": 10,
+     "solvedCaseIDs": [
+      "a",
+      "b"
+     ],
+     "caseCompletedAt": {
+      "a": 100,
+      "b": 200
+     },
+     "lastActiveEpochDay": 20430,
+     "streak": 3,
+     "gold": 3,
+     "highestStreak": 7,
+     "sim": {
+      "freeSimCaseUsed": false,
+      "solvedSimCaseIDs": [
+       "s2"
+      ]
+     }
+    }
+   }
+  ],
+  "expectedBaseVersion": null,
+  "expected": {
+   "lifetimeXP": 100,
+   "coins": 1000,
+   "casesFinished": 10,
+   "solvedCaseIDs": [
+    "a",
+    "b"
+   ],
+   "caseCompletedAt": {
+    "a": 100,
+    "b": 200
+   },
+   "lastActiveEpochDay": 20430,
+   "streak": 3,
+   "gold": 3,
+   "highestStreak": 9,
+   "sim": {
+    "freeSimCaseUsed": true,
+    "solvedSimCaseIDs": [
+     "s2",
+     "s1"
+    ]
+   }
+  },
+  "expectedShortfall": {
+   "gold": {
+    "local": 2,
+    "server": 3
+   }
+  }
+ }
+]
