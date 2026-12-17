@@ -118,13 +118,13 @@ struct SimCase: Identifiable {
     /// deterministically so a case always shows the same face.
     var characterImage: String { SimCharacters.pick(age: patientAge, sex: patientSex, seed: id) }
 
-    /// The talking-avatar HTML (patient-1 … patient-12) for the live encounter,
+    /// The talking-avatar HTML (patient-1 … patient-30) for the live encounter,
     /// picked by the patient's age band + sex from the 12 character animations, and
     /// STABLE per case (same patient always gets the same face). Curated pools:
     ///   young (<35), adult (35–59), older (≥60) × male / female.
     /// Per-case character overrides — art direction for specific cases where the
     /// deterministic pool pick isn't wanted. Keyed by case slug. Must be a valid
-    /// talking-avatar name (patient-1 … patient-12).
+    /// talking-avatar name (patient-1 … patient-30).
     static let avatarOverrides: [String: String] = [
         "MED_SIM_NEURO_005_STROKE_R_MCA": "patient-7",   // Sudden Left-Sided Weakness — use a different girl
     ]
