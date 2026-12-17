@@ -8,6 +8,13 @@ Everything needed to stand up (or update) the Cortex backend, in order. Secrets
 
 ## 1. Database — run the SQL
 
+> ⚠️ **The live project is already set up. Do NOT run `setup_all.sql` (or any other root
+> `*.sql` file) against production.** They are historical and would revert later fixes. Every
+> schema change since 2026-12-17 is a file in [`migrations/`](migrations/), applied one at a time.
+> See [`docs/production-readiness/MIGRATIONS.md`](../docs/production-readiness/MIGRATIONS.md).
+> The steps below are only for building a **brand-new, empty** project (e.g. staging), followed
+> by `migrations/*` in order.
+
 Run the single bundle **[`setup_all.sql`](setup_all.sql)** in the Supabase SQL
 editor. It's idempotent (safe to re-run after app updates) and builds the whole
 schema in the correct order:
