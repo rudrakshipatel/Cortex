@@ -1,0 +1,16 @@
+// Copy to Config/Staging.local.xcconfig (git-ignored) and fill in your STAGING
+// Supabase project. Used by Debug builds only; Release builds always use production.
+//
+// • Project ref only — NOT a URL. (xcconfig treats "//" as a comment, so a URL
+//   would be cut off.) The app builds https://<ref>.supabase.co itself.
+//   Must be the 20-character lowercase ref and must NOT be the production ref.
+// • Anon key ONLY (Supabase → Project Settings → API → "anon" / public key).
+//   NEVER paste the service_role key: it bypasses Row Level Security, and the
+//   app refuses it anyway.
+// • RevenueCat: optional. A separate staging/sandbox RevenueCat project's public
+//   App Store key (appl_…). Leave empty to disable purchases in Debug. Never use
+//   the production RevenueCat key here (the app ignores it).
+
+CURION_STAGING_PROJECT_REF = abcdefghijklmnopqrst
+CURION_STAGING_ANON_KEY = eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.REPLACE_WITH_STAGING_ANON_KEY_PAYLOAD.REPLACE_WITH_SIGNATURE
+CURION_STAGING_REVENUECAT_KEY =

@@ -14,6 +14,8 @@ struct CortexAdminApp: App {
     var body: some Scene {
         WindowGroup {
             AdminContainer()
+                // "STAGING" / "NO BACKEND" capsule in non-production builds (never in production).
+                .environmentBadge()
                 .environmentObject(store)
                 .environmentObject(SupabaseService.shared)
                 .tint(CX.orange)

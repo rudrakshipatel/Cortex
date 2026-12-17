@@ -47,6 +47,9 @@ enum Analytics {
         // Crash reports and events are unaffected. Android replay stays on.
         config.sessionReplay = false
         PostHogSDK.shared.setup(config)
+        // Super-property on every event: production / staging / unconfigured,
+        // so Debug-build traffic can be filtered out of production dashboards.
+        registerEnvironment()
         started = true
     }
 
@@ -75,6 +78,11 @@ enum Analytics {
     static func reset() {
         guard started else { return }
         PostHogSDK.shared.reset()
+        registerEnvironment()   // reset() clears super-properties
+    }
+
+    private static func registerEnvironment() {
+        PostHogSDK.shared.register(["environment": AppEnvironment.current.kind.rawValue])
     }
 }
 

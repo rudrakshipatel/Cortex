@@ -18,9 +18,12 @@ struct CloudSyncView: View {
                     Label("Not configured", systemImage: "exclamationmark.triangle.fill")
                         .foregroundStyle(CX.orange)
                 }
+                LabeledContent("Environment", value: SupabaseConfig.environment.displayName)
+                    .font(.footnote)
             } footer: {
                 if !sb.isConfigured {
-                    Text("Add your Supabase URL and anon key in SupabaseConfig.swift, then rebuild.")
+                    Text(SupabaseConfig.environment.problem
+                         ?? "Debug builds use a staging project only: copy Config/Staging.local.xcconfig.example to Config/Staging.local.xcconfig, fill in the staging project ref and anon key, then rebuild.")
                 }
             }
 
