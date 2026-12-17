@@ -1,3 +1,13 @@
+-- ============================================================================
+-- ⚠️  HISTORICAL SETUP SCRIPT — DO NOT RE-RUN AGAINST PRODUCTION  (marked 2026-12-17)
+-- This file is kept as a record of how the schema was first built. It is already
+-- applied to the live project, and later changes (security_hardening.sql, the
+-- live credit/simulator function bodies, and supabase/migrations/*) have moved on
+-- from it. Re-running it would silently REVERT those changes (e.g. re-grant
+-- functions to anon, restore old function bodies, re-open policies).
+-- All new schema changes go in supabase/migrations/ — see
+-- docs/production-readiness/MIGRATIONS.md.
+-- ============================================================================
 -- Keep the simulator-voice edge function (isolate + Postgres connection) warm so
 -- real voice turns don't pay ~0.5s cold-start setup latency. Pings every 2 minutes.
 -- Run once in the Supabase SQL Editor. Safe to re-run (unschedules first).

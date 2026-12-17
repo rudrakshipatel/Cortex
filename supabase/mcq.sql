@@ -1,4 +1,14 @@
 -- ============================================================================
+-- ⚠️  HISTORICAL SETUP SCRIPT — DO NOT RE-RUN AGAINST PRODUCTION  (marked 2026-12-17)
+-- This file is kept as a record of how the schema was first built. It is already
+-- applied to the live project, and later changes (security_hardening.sql, the
+-- live credit/simulator function bodies, and supabase/migrations/*) have moved on
+-- from it. Re-running it would silently REVERT those changes (e.g. re-grant
+-- functions to anon, restore old function bodies, re-open policies).
+-- All new schema changes go in supabase/migrations/ — see
+-- docs/production-readiness/MIGRATIONS.md.
+-- ============================================================================
+-- ============================================================================
 -- MCQs — published through the existing `content` table as kind = 'mcq'.
 -- Payload: { "question", "options": [4], "correctIndex": 0-3, "explanation",
 --            "specialty", "topic", "image": "<public url>" (optional) }
