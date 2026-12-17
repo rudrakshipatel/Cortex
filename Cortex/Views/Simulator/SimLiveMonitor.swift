@@ -127,7 +127,7 @@ struct WaveLane: View {
     var height: CGFloat = 56
 
     var body: some View {
-        TimelineView(.animation) { timeline in
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
             Canvas { ctx, size in
                 let now = timeline.date.timeIntervalSinceReferenceDate
                 let cyclesAcross = max(2.0, bpm / 22.0)          // ~beats visible across the lane

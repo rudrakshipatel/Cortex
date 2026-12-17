@@ -68,7 +68,8 @@ struct SimEncounterView: View {
             } else {
                 remaining = total
             }
-            store.waveform.start()
+            // (The waveform engine's display link is no longer started here: no
+            // view draws its bars, so it ran at the full display rate for nothing.)
             syncVoiceMute()
             if let sheet = demoSheet {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
@@ -324,6 +325,14 @@ struct SimEncounterView: View {
                     ScrollView(showsIndicators: false) {
                         VStack(alignment: .leading, spacing: 12) {
                             ForEach(store.transcript) { scriptLine($0, proxy: proxy) }
+                            // A typed question is waiting for the patient's reply
+                            // (often 3–6 s): show that the patient is answering, so
+                            // the screen never looks frozen. Voice has its own state.
+                            if awaitingReply {
+                                replyingBubble
+                                    .transition(.opacity)
+                                    .onAppear { withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo("SCRIPT_END", anchor: .bottom) } }
+                            }
                             Color.clear.frame(height: 1).id("SCRIPT_END")
                         }
                         .padding(.horizontal, 20).padding(.vertical, 10)
@@ -346,6 +355,27 @@ struct SimEncounterView: View {
         // Lines already on screen when the encounter opens show in full; only
         // lines added from now on write themselves in word by word.
         .onAppear { if preexistingLines == nil { preexistingLines = Set(store.transcript.map(\.id)) } }
+    }
+
+    /// The last line is the doctor's and a turn is in flight (not a voice turn,
+    /// which shows its own listening / speaking state).
+    private var awaitingReply: Bool {
+        guard store.busy, !store.micOn, let last = store.transcript.last,
+              case .doctor = last.speaker else { return false }
+        return true
+    }
+
+    private var replyingBubble: some View {
+        HStack(spacing: 0) {
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small).tint(CX.inkFixed)
+                Text("\(patientName) is replying…").font(CX.serif(15, .medium)).foregroundStyle(CX.inkFixed.opacity(0.75))
+            }
+            .padding(.horizontal, 14).padding(.vertical, 10)
+            .background(CX.mustard.opacity(0.55), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .accessibilityElement(children: .combine)
+            Spacer(minLength: 48)
+        }
     }
 
     private func scriptLine(_ line: SimTranscriptLine, proxy: ScrollViewProxy) -> some View {

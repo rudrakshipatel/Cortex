@@ -65,6 +65,8 @@ struct SimulatorView: View {
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
+            // Under the encounter's full-screen cover nothing here is visible.
+            .environment(\.cxAnimationsLive, store.activeCase == nil)
             .navigationDestination(isPresented: Binding(
                 get: { deepLink.wrappedValue != nil },
                 set: { if !$0 { deepLink.wrappedValue = nil } })) {

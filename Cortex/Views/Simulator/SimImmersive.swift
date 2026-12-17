@@ -54,8 +54,15 @@ enum Sim {
 // motion via TimelineView, so it's alive, not static.
 struct SimBubble: View {
     var size: CGFloat = 260
+    /// False on a hidden tab or a page covered by a full-screen cover (see
+    /// `cxAnimationsLive`): the disc freezes instead of redrawing unseen.
+    @Environment(\.cxAnimationsLive) private var live
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
-        TimelineView(.animation) { tl in
+        // Slow, gentle motion: 30 fps looks the same as 120 and costs a quarter.
+        // It used to redraw at the full display rate on every screen that shows
+        // it (Home, case page, encounter), hidden tabs included.
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !live || reduceMotion)) { tl in
             let t = tl.date.timeIntervalSinceReferenceDate
             let breathe = 1.0 + 0.035 * sin(t * 0.8)
             let dx = CGFloat(sin(t * 0.5)) * 5
