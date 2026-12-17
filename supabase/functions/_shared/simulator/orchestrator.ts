@@ -551,6 +551,18 @@ export class Orchestrator {
     return { intent: "investigate", investigation: outcome, reply, phase: this.status() };
   }
 
+  /** Several investigations ordered at once (the app's "order selected tests").
+   *  Independent LLM-inferred results are generated in parallel; each test is then
+   *  ordered in sequence through the same investigate() path as a single order. */
+  async investigateMany(keys: string[], parallel = true): Promise<OrchestratorResponse & { results: (OrchestratorResponse & { key: string })[] }> {
+    const seen = new Set<string>();
+    const list = keys.map((k) => String(k ?? "").trim()).filter((k) => k && !seen.has(k.toLowerCase()) && seen.add(k.toLowerCase()));
+    if (parallel) this.engine.prefetchInvestigations(list);
+    const results: (OrchestratorResponse & { key: string })[] = [];
+    for (const key of list) results.push({ key, ...(await this.investigate(key)) });
+    return { intent: "investigate", results, reply: results.map((r) => r.reply).filter(Boolean).join("\n"), phase: this.status() };
+  }
+
   differential(name: string): OrchestratorResponse {
     this.engine.recordDifferential(name);
     return { intent: "differential", differentialAdded: name, reply: `Added ${name} to your differential.`, phase: this.status() };
@@ -704,7 +716,8 @@ export class Orchestrator {
     // a finished case from an abandoned one. Best-effort — never fail the debrief.
     const endStore = this.deps.store;
     if (endStore?.markCompleted) {
-      try { await endStore.markCompleted(this.engine.getState().encounterId); } catch (_) { /* non-fatal */ }
+      try { await endStore.markCompleted(this.engine.getState().encounterId); }
+      catch (e) { console.error(JSON.stringify({ level: "error", event: "sim_mark_completed_failed", msg: String(e).slice(0, 200) })); }
     }
     return { evaluation, reasoning, bias, tutorDebrief, pending };
   }
@@ -759,11 +772,24 @@ export class Orchestrator {
     await store.saveState(state as Parameters<SimStore["saveState"]>[0]);
     const events = this.engine.drainPendingEvents();
     if (events.length) await store.appendEvents(state.encounterId, events);
-    if (this.deps.modelCalls?.length && store.recordModelCall) {
-      const calls = this.deps.modelCalls.splice(0, this.deps.modelCalls.length);
-      for (const c of calls) await store.recordModelCall(state.encounterId, c as unknown as Record<string, unknown>);
+    // Model-call telemetry. The shared `modelCalls` array is NOT emptied: the edge
+    // function meters (charges credits for) every call in it after the turn. We only
+    // remember how many were already recorded so repeated persists don't duplicate.
+    const calls = this.deps.modelCalls;
+    if (calls && calls.length > this.recordedCalls && (store.recordModelCalls || store.recordModelCall)) {
+      const fresh = calls.slice(this.recordedCalls) as unknown as Record<string, unknown>[];
+      this.recordedCalls = calls.length;
+      try {
+        if (store.recordModelCalls) await store.recordModelCalls(state.encounterId, fresh);
+        else for (const c of fresh) await store.recordModelCall!(state.encounterId, c);
+      } catch (e) {
+        console.error(JSON.stringify({ level: "error", event: "sim_model_calls_write_failed", msg: String(e).slice(0, 200) }));
+      }
     }
   }
+
+  /** How many of deps.modelCalls have been written to telemetry already. */
+  private recordedCalls = 0;
 }
 
 /** Run a best-effort async step; swallow failures so the deterministic core

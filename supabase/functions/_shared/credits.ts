@@ -12,13 +12,19 @@
 
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import type { ModelCallLog } from "./simulator/model_router.ts";
+import { logEvent } from "./log.ts";
+import { rpcWithTimeout } from "./sim_guard.ts";
 
 export interface GateResult {
+  /** The gate RPC failed/timed out; values are defaults, not the user's real balance. */
+  degraded?: boolean;
   allowed: boolean;
   /** false → this call is free (non-Pro user on the one free simulator case). */
   charge: boolean;
   isPro: boolean;
   balance: number;
+  /** true → allowed only because a case for this user started < 24 h ago (may run below 0). */
+  inCase?: boolean;
 }
 
 /** A unit of AI spend that isn't a router call (direct API fetches). */
@@ -98,43 +104,71 @@ export function spendFromCalls(calls: ModelCallLog[]): ExtraSpend[] {
 export async function creditGate(
   service: SupabaseClient, userId: string, caseId?: string | null,
 ): Promise<GateResult> {
-  const { data, error } = await service.rpc("credits_gate", { p_user: userId, p_case: caseId ?? null });
+  const { data, error } = await rpcWithTimeout(service, "credits_gate", { p_user: userId, p_case: caseId ?? null });
   if (error || !data) {
-    // Fail OPEN on an infrastructure error so a DB hiccup never kills a running
-    // case; the charge afterwards still records the spend.
-    console.error("credits_gate", error?.message);
-    return { allowed: true, charge: true, isPro: false, balance: 0 };
+    // Can't read the balance: don't kill a running case, but mark it degraded.
+    // The request guard then still bounds AI use (its own DB check, or the
+    // in-memory budget if the DB is unreachable) and the overdraft check runs
+    // because charge stays true. The charge afterwards still records the spend.
+    logEvent("warn", "credits_gate_unavailable", { user_id: userId, code: error?.code, msg: error?.message });
+    return { allowed: true, charge: true, isPro: false, balance: 0, degraded: true };
   }
   return {
     allowed: !!data.allowed, charge: data.charge !== false,
-    isPro: !!data.is_pro, balance: Number(data.balance ?? 0),
+    isPro: !!data.is_pro, balance: Number(data.balance ?? 0), inCase: !!data.in_case,
   };
 }
 
-/** Price the spend and deduct it. Never throws — metering must not break a turn. */
+/** Price the spend and deduct it. Never throws — metering must not break a turn.
+ *
+ *  `ref` ties the charge to a simulation. A request-scoped ref
+ *  ("<encounter_id>:<request_id>[:part]") is charged AT MOST ONCE via
+ *  credits_charge_once, so a retried / replayed request can't be billed twice,
+ *  and a transient DB failure is retried once (safe because it's idempotent).
+ *  Without that migration, or for legacy refs, it falls back to credits_charge. */
 export async function chargeCredits(
   service: SupabaseClient,
   userId: string,
   feature: string,
   spend: { calls?: ModelCallLog[]; extra?: ExtraSpend[] },
   ref?: string | null,
-): Promise<{ usd: number; balance?: number }> {
+): Promise<{ usd: number; balance?: number; duplicate?: boolean; failed?: boolean }> {
+  let usd = 0;
   try {
     const items = [...spendFromCalls(spend.calls ?? []), ...(spend.extra ?? [])];
     if (!items.length) return { usd: 0 };
     const prices = await loadPrices(service);
-    const usd = items.reduce((s, it) => s + costOf(it, prices), 0);
+    usd = items.reduce((s, it) => s + costOf(it, prices), 0);
     if (usd <= 0) return { usd: 0 };
     const meta = summarize(items);
-    const { data, error } = await service.rpc("credits_charge", {
-      p_user: userId, p_usd: Number(usd.toFixed(8)), p_feature: feature, p_ref: ref ?? null, p_meta: meta,
-    });
-    if (error) { console.error("credits_charge", error.message); return { usd }; }
-    return { usd, balance: Number(data?.total ?? 0) };
+    const args = { p_user: userId, p_usd: Number(usd.toFixed(8)), p_feature: feature, p_ref: ref ?? null, p_meta: meta };
+    const once = !!ref && ref.includes(":");
+    for (let attempt = 0; attempt < (once ? 2 : 1); attempt++) {
+      // The idempotent path gets a timeout (a stuck DB call must not hold the user's
+      // response); retrying it is safe because the ref is charged at most once.
+      let { data, error } = once
+        ? await rpcWithTimeout(service, "credits_charge_once", args, 8000)
+        : await service.rpc("credits_charge", args);
+      if (error && once && isMissingFunction(error)) {
+        // Migration not applied yet → legacy, non-idempotent charge (exactly today's behaviour).
+        ({ data, error } = await service.rpc("credits_charge", args));
+        if (!error) return { usd, balance: Number(data?.total ?? 0) };
+        break;
+      }
+      if (!error) return { usd, balance: Number(data?.total ?? 0), duplicate: !!data?.duplicate };
+      logEvent("error", "credits_charge_failed", { user_id: userId, feature, ref, usd, attempt, code: error.code, msg: error.message });
+      if (attempt === 0 && once) await new Promise((r) => setTimeout(r, 300));
+    }
+    return { usd, failed: true };
   } catch (e) {
-    console.error("chargeCredits", String(e));
-    return { usd: 0 };
+    logEvent("error", "credits_charge_exception", { user_id: userId, feature, ref, usd, msg: String(e) });
+    return { usd, failed: true };
   }
+}
+
+/** PostgREST "function not found" (migration not yet applied). */
+export function isMissingFunction(error: { code?: string; message?: string }): boolean {
+  return error.code === "PGRST202" || error.code === "42883" || /could not find the function/i.test(error.message ?? "");
 }
 
 /** Compact per-kind totals stored on the ledger row (for auditing costs). */

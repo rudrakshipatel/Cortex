@@ -21,29 +21,19 @@
 //     1,000-credit period (10 or fewer leftover credits carry over).
 //   • Any other Pro event just refreshes (or lapses) the allowance.
 
+// Reliability (2026-12-17):
+//   • every event id is processed at most once (public.rc_webhook_events);
+//   • events are applied in event_timestamp order — a delayed/stale event can't
+//     downgrade a user who has since renewed (public.rc_apply_subscriber);
+//   • if ANY required write (Pro state or credits) fails we return 5xx so
+//     RevenueCat retries; a failed credit grant is never acknowledged as success.
+
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { decide } from "./logic.ts";
+import { logEvent, errText } from "../_shared/log.ts";
 
 const json = (b: unknown, s = 200) =>
   new Response(JSON.stringify(b), { status: s, headers: { "Content-Type": "application/json" } });
-
-// Event types that mean "Pro is active right now".
-const ACTIVE = new Set([
-  "INITIAL_PURCHASE", "RENEWAL", "PRODUCT_CHANGE", "UNCANCELLATION",
-  "NON_RENEWING_PURCHASE", "SUBSCRIPTION_EXTENDED", "TRANSFER",
-]);
-// Consumable top-up packs → credits they add.
-const TOPUPS: Record<string, number> = {
-  "com.docriddles.cortex.credits500": 500,
-  "com.docriddles.cortex.credits1000": 1000,
-  "com.docriddles.cortex.credits2000": 2000,
-};
-// Event types that end access right away.
-const INACTIVE = new Set(["EXPIRATION", "SUBSCRIPTION_PAUSED"]);
-// Access continues until expiration_at: CANCELLATION = auto-renew turned off
-// (they keep Pro for the period they paid for); BILLING_ISSUE = Apple is retrying
-// the payment (grace period). EXPIRATION is what actually ends Pro. For a refund,
-// RevenueCat sets expiration_at to the refund time, so it ends immediately.
-const UNTIL_EXPIRY = new Set(["CANCELLATION", "BILLING_ISSUE"]);
 
 // Records a purchase made with a promo into public.promo_purchases (see
 // supabase/promo_tracking.sql), once per person per code:
@@ -94,6 +84,9 @@ async function recordPromo(admin: any, ev: Record<string, unknown>, uid: string,
   }
 }
 
+const missingFn = (e: { code?: string; message?: string }) =>
+  e.code === "PGRST202" || e.code === "42883" || /could not find the function/i.test(e.message ?? "");
+
 Deno.serve(async (req) => {
   if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
 
@@ -105,79 +98,100 @@ Deno.serve(async (req) => {
   let body: { event?: Record<string, unknown> };
   try { body = await req.json(); } catch { return json({ error: "bad json" }, 400); }
   const ev = body.event ?? {};
-  const type = String(ev["type"] ?? "");
-  const appUserId = String(ev["app_user_id"] ?? "");
-  const entitlements = (ev["entitlement_ids"] as string[] | undefined) ?? [];
-  const productId = String(ev["product_id"] ?? "");
-
-  // app_user_id must be the Supabase auth uid (set via Purchases.logIn). Ignore anonymous ids.
-  const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(appUserId);
+  const eventId = String(ev["id"] ?? "");
+  const d = decide(ev);
+  const logCtx = { event_id: eventId, type: String(ev["type"] ?? ""), product_id: String(ev["product_id"] ?? "") };
+  if (d.kind === "ignore") {
+    logEvent("info", "rc_event_ignored", { ...logCtx, reason: d.reason });
+    return json({ ok: true, ignored: d.reason });
+  }
 
   const admin = createClient(
     Deno.env.get("SUPABASE_URL")!,
     Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
   );
 
-  // ---- Credit top-up pack (consumable) ----------------------------------------
-  if (TOPUPS[productId] !== undefined) {
-    if (type !== "NON_RENEWING_PURCHASE") return json({ ok: true, ignored: `topup ${type}` });
-    if (!isUuid) {
-      // Bought before sign-in: RevenueCat aliases it to the user on logIn and
-      // re-sends; nothing to credit to an anonymous id.
-      console.warn("topup for anonymous app_user_id", appUserId, productId);
-      return json({ ok: true, ignored: "anonymous app_user_id" });
+  // ---- Duplicate-event protection ----
+  let tracked = false;
+  if (eventId) {
+    const { data: begin, error } = await admin.rpc("rc_event_begin", {
+      p_event_id: eventId, p_user: d.user, p_type: logCtx.type, p_product: logCtx.product_id,
+      p_event_at: d.kind === "subscription" ? d.eventAt : null,
+    });
+    if (error && !missingFn(error)) {
+      logEvent("error", "rc_event_begin_failed", { ...logCtx, msg: error.message });
+      return json({ error: "db" }, 500);
     }
-    const txn = String(ev["transaction_id"] ?? ev["original_transaction_id"] ?? ev["id"] ?? "");
-    const { data, error } = await admin.rpc("credits_add_topup", {
-      p_user: appUserId, p_credits: TOPUPS[productId], p_txn: txn, p_product: productId,
-    });
-    if (error) { console.error("credits_add_topup", error); return json({ error: "db" }, 500); }
-    return json({ ok: true, user: appUserId, topup: TOPUPS[productId], balance: data?.total });
+    if (!error) {
+      if (begin?.duplicate) { logEvent("info", "rc_event_duplicate", logCtx); return json({ ok: true, duplicate: true }); }
+      if (begin?.in_progress) return json({ error: "in_progress" }, 409);   // RevenueCat retries later
+      tracked = true;
+    }
   }
+  const finish = async (status: string, result?: unknown, err?: string) => {
+    if (!tracked) return;
+    const { error } = await admin.rpc("rc_event_finish", { p_event_id: eventId, p_status: status, p_result: result ?? null, p_error: err ?? null });
+    if (error) logEvent("error", "rc_event_finish_failed", { ...logCtx, msg: error.message });
+  };
 
-  // We only care about the "pro" entitlement.
-  if (entitlements.length && !entitlements.includes("pro")) return json({ ok: true, ignored: "not pro" });
-  if (!isUuid) return json({ ok: true, ignored: "anonymous app_user_id" });
+  try {
+    // ---- Credit top-up pack (consumable): once per store transaction id ----
+    if (d.kind === "topup") {
+      const { data, error } = await admin.rpc("credits_add_topup", {
+        p_user: d.user, p_credits: d.credits, p_txn: d.txn, p_product: d.productId,
+      });
+      if (error) throw new Error(`credits_add_topup: ${error.message}`);
+      const result = { ok: true, user: d.user, topup: d.credits, balance: data?.total, duplicate: !!data?.duplicate };
+      await finish("done", result);
+      logEvent("info", "rc_topup_applied", { ...logCtx, user_id: d.user, credits: d.credits, duplicate: !!data?.duplicate });
+      return json(result);
+    }
 
-  const expMs = ev["expiration_at_ms"] as number | undefined;
-  const expires_at = expMs ? new Date(expMs).toISOString() : null;
-
-  const active = ACTIVE.has(type) ? true
-    : INACTIVE.has(type) ? false
-    : UNTIL_EXPIRY.has(type) ? (!!expMs && expMs > Date.now())
-    : null;
-  if (active === null) return json({ ok: true, ignored: type });
-
-  const { error } = await admin.from("subscribers").upsert({
-    user_id: appUserId,
-    entitlement: "pro",
-    is_active: active,
-    expires_at,
-    rc_app_user_id: appUserId,
-    updated_at: new Date().toISOString(),
-  }, { onConflict: "user_id" });
-
-  if (error) { console.error("subscribers upsert", error); return json({ error: "db" }, 500); }
-  // Promo tracking (never blocks the Pro update above).
-  if (active) await recordPromo(admin, ev, appUserId, type, productId);
-  // Credits: trial grant / fresh paid period, or refresh (lapse) the allowance.
-  if (active && (type === "INITIAL_PURCHASE" || type === "RENEWAL")) {
-    const isTrial = String(ev["period_type"] ?? "") === "TRIAL";
-    const boughtMs = ev["purchased_at_ms"] as number | undefined;
-    // Yearly plan → 7-day trial (100 credits); monthly → 3-day trial (50).
-    const yearly = /year|annual/i.test(productId)
-      || (!!expMs && !!boughtMs && expMs - boughtMs >= 5 * 86_400_000);
-    const { error: credErr } = await admin.rpc("credits_on_subscription", {
-      p_user: appUserId,
-      p_event_id: String(ev["id"] ?? ""),
-      p_trial: isTrial,
-      p_trial_credits: yearly ? 100 : 50,
-      p_trial_end: expires_at,
+    // ---- Pro state, in event order ----
+    let applied = true;
+    let reason: string | undefined;
+    const { data: ap, error: apErr } = await admin.rpc("rc_apply_subscriber", {
+      p_user: d.user, p_active: d.active, p_expires_at: d.expiresAt, p_event_at: d.eventAt, p_type: d.type,
     });
-    if (credErr) console.error("credits_on_subscription", credErr);
-  } else {
-    const { error: credErr } = await admin.rpc("credits_refresh", { p_user: appUserId });
-    if (credErr) console.error("credits_refresh", credErr);
+    if (apErr && missingFn(apErr)) {
+      // Migration not applied yet → exactly the previous upsert.
+      const { error } = await admin.from("subscribers").upsert({
+        user_id: d.user, entitlement: "pro", is_active: d.active, expires_at: d.expiresAt,
+        rc_app_user_id: d.user, updated_at: new Date().toISOString(),
+      }, { onConflict: "user_id" });
+      if (error) throw new Error(`subscribers upsert: ${error.message}`);
+    } else if (apErr) {
+      throw new Error(`rc_apply_subscriber: ${apErr.message}`);
+    } else {
+      applied = ap?.applied !== false;
+      reason = ap?.reason;
+    }
+
+    // Promo tracking (never blocks the Pro update above).
+    if (applied && d.active) await recordPromo(admin, ev, d.user, d.type, d.productId);
+
+    // ---- Credits ----
+    // A purchase/renewal grant is applied even if a newer event already set the
+    // Pro state (credits_on_subscription is idempotent per event id). Anything else
+    // refreshes the allowance from the CURRENT Pro state (idempotent).
+    if (d.grantCredits) {
+      const { error } = await admin.rpc("credits_on_subscription", {
+        p_user: d.user, p_event_id: eventId, p_trial: d.isTrial,
+        p_trial_credits: d.trialCredits, p_trial_end: d.expiresAt,
+      });
+      if (error) throw new Error(`credits_on_subscription: ${error.message}`);
+    } else {
+      const { error } = await admin.rpc("credits_refresh", { p_user: d.user });
+      if (error) throw new Error(`credits_refresh: ${error.message}`);
+    }
+
+    const result = { ok: true, user: d.user, active: d.active, applied, ...(reason ? { reason } : {}) };
+    await finish(applied ? "done" : "ignored", result);
+    logEvent("info", "rc_event_processed", { ...logCtx, user_id: d.user, active: d.active, applied, reason });
+    return json(result);
+  } catch (e) {
+    await finish("failed", null, errText(e));
+    logEvent("error", "rc_event_failed", { ...logCtx, user_id: d.user, msg: errText(e) });
+    return json({ error: "db" }, 500);   // RevenueCat retries 5xx with backoff
   }
-  return json({ ok: true, user: appUserId, active });
 });

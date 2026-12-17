@@ -62,6 +62,8 @@ export interface ModelRequest {
    *  transient error (so it is retried up to `maxAttempts`). Unset = the
    *  provider's own network timeout (15 s, 45 s for long outputs), as before. */
   timeoutMs?: number;
+  /** Aborts the provider HTTP request (set by the router's deadline). */
+  signal?: AbortSignal;
   /** Attempts on a transient failure, including the first. Default 3. */
   maxAttempts?: number;
 }
@@ -205,7 +207,11 @@ export class ModelRouter {
         return await this.callText(role, spec, req);
       } catch (e) {
         lastErr = e;
-        if (attempt === maxAttempts - 1 || !isTransientError(e)) throw e;
+        // Never retry a quota/billing refusal (it won't clear in 400 ms and each
+        // retry is another billable attempt). A deadline timeout IS retried, but
+        // only because callText aborts the timed-out request first — a retry never
+        // runs alongside the request it replaces.
+        if (attempt === maxAttempts - 1 || !isTransientError(e) || isQuotaError(e)) throw e;
         await new Promise((r) => setTimeout(r, 400 * (attempt + 1) + Math.floor(Math.random() * 250)));
       }
     }
@@ -217,9 +223,16 @@ export class ModelRouter {
     if (!provider) throw new Error(`No text provider registered for "${spec.provider}" (role ${role})`);
     const started = Date.now();
     try {
-      const res = req.timeoutMs
-        ? await withDeadline(provider.complete(spec, req), req.timeoutMs)
-        : await provider.complete(spec, req);
+      let res: ModelResponse;
+      if (req.timeoutMs) {
+        // On the deadline, ABORT the in-flight HTTP request (providers honour
+        // req.signal) so nothing keeps running — or billing — in the background.
+        const ctrl = new AbortController();
+        res = await withDeadline(provider.complete(spec, { ...req, signal: ctrl.signal }), req.timeoutMs,
+                                 () => ctrl.abort(new Error("deadline")));
+      } else {
+        res = await provider.complete(spec, req);
+      }
       this.onCall?.({ role, spec, ok: true, latencyMs: Date.now() - started, usage: res.usage });
       return res;
     } catch (e) {
@@ -316,14 +329,28 @@ export function estimateAudioSeconds(bytes: number, mime: string): number {
 
 /** Whether a model error looks transient (worth a retry) rather than fatal. */
 /** Resolve with `p`, or reject with "model call timed out after N ms" once the
- *  deadline passes (the underlying request is left to the provider's own
- *  network timeout, which is set a little longer). */
-export function withDeadline<T>(p: Promise<T>, ms: number): Promise<T> {
+ *  deadline passes. `onTimeout` aborts the underlying request (callText passes
+ *  an AbortController); the provider's own network timeout is a backstop. */
+export function withDeadline<T>(p: Promise<T>, ms: number, onTimeout?: () => void): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(`model call timed out after ${ms}ms`)), ms);
+    timer = setTimeout(() => { try { onTimeout?.(); } catch { /* ignore */ } reject(new Error(`model call timed out after ${ms}ms`)); }, ms);
   });
   return Promise.race([p, deadline]).finally(() => clearTimeout(timer));
+}
+
+/** Provider refused for quota / billing reasons (e.g. Gemini 429 RESOURCE_EXHAUSTED
+ *  with a quota message, OpenAI `insufficient_quota`, ElevenLabs `quota_exceeded`).
+ *  These are NOT retried — retrying burns more requests and never succeeds. */
+export function isQuotaError(e: unknown): boolean {
+  const s = String((e as { message?: string })?.message ?? e).toLowerCase();
+  return s.includes("quota") || s.includes("resource_exhausted") || s.includes("insufficient_quota")
+    || s.includes("billing") || s.includes("credit balance");
+}
+
+/** Our own router deadline fired (see withDeadline). */
+export function isDeadlineError(e: unknown): boolean {
+  return String((e as { message?: string })?.message ?? e).includes("model call timed out after");
 }
 
 export function isTransientError(e: unknown): boolean {
@@ -342,23 +369,28 @@ export function isTransientError(e: unknown): boolean {
 
 export function defaultRoleConfig(env: (k: string) => string | undefined): RoleConfig {
   const g = (k: string, d: string) => env(k) ?? d;
+  // Output-token caps per role (cost safety net). Each default leaves at least 2x
+  // headroom over a long normal reply for that role (a patient answer is a few
+  // sentences; clinical reasoning is a multi-section report), so normal replies
+  // are never truncated. Override with SIM_MAX_OUT_<ROLE>.
+  const envInt = (k: string, d: number) => { const n = Number(env(k)); return Number.isFinite(n) && n > 0 ? Math.floor(n) : d; };
   const p = (k: string, d: Provider): Provider => (env(k) as Provider) ?? d;
   // Provider per role is env-overridable too (e.g. no Anthropic key → point the
   // tutor at OpenAI with SIM_TUTOR_PROVIDER=openai + SIM_MODEL_TUTOR=gpt-5).
   return {
-    patient_conversation: { provider: p("SIM_CONVERSATION_PROVIDER", "gemini"), model: g("SIM_MODEL_CONVERSATION", "gemini-2.5-flash"), temperature: 0.7, thinkingBudget: 0 },
-    nlu:                  { provider: p("SIM_NLU_PROVIDER", "gemini"), model: g("SIM_MODEL_NLU", "gemini-2.5-flash"), temperature: 0, thinkingBudget: 0 },
+    patient_conversation: { provider: p("SIM_CONVERSATION_PROVIDER", "gemini"), model: g("SIM_MODEL_CONVERSATION", "gemini-2.5-flash"), temperature: 0.7, thinkingBudget: 0, maxTokens: envInt("SIM_MAX_OUT_PATIENT_CONVERSATION", 1024) },
+    nlu:                  { provider: p("SIM_NLU_PROVIDER", "gemini"), model: g("SIM_MODEL_NLU", "gemini-2.5-flash"), temperature: 0, thinkingBudget: 0, maxTokens: envInt("SIM_MAX_OUT_NLU", 512) },
     // Investigation Result Engine: infer a concise, case-consistent result from
     // the scenario + guidelines. Low temperature for clinical consistency; thinking
     // off for latency. Gemini-only, like the rest of the sim.
-    investigation:        { provider: p("SIM_INVESTIGATION_PROVIDER", "gemini"), model: g("SIM_MODEL_INVESTIGATION", "gemini-2.5-flash"), temperature: 0.2, thinkingBudget: 0 },
+    investigation:        { provider: p("SIM_INVESTIGATION_PROVIDER", "gemini"), model: g("SIM_MODEL_INVESTIGATION", "gemini-2.5-flash"), temperature: 0.2, thinkingBudget: 0, maxTokens: envInt("SIM_MAX_OUT_INVESTIGATION", 2048) },
     // Reasoning / bias / evaluation / tutor default to Gemini Flash (fast, reliable,
     // free tier) with thinking off for low latency. Override per role via env.
-    clinical_reasoning:   { provider: p("SIM_REASONING_PROVIDER", "gemini"), model: g("SIM_MODEL_REASONING", "gemini-2.5-flash"), temperature: 0.2, thinkingBudget: 0 },
-    bias_analysis:        { provider: p("SIM_BIAS_PROVIDER", "gemini"), model: g("SIM_MODEL_BIAS", "gemini-2.5-flash"), temperature: 0.2, thinkingBudget: 0 },
-    clinical_tutor:       { provider: p("SIM_TUTOR_PROVIDER", "gemini"), model: g("SIM_MODEL_TUTOR", "gemini-2.5-flash"), temperature: 0.4, thinkingBudget: 0,
+    clinical_reasoning:   { provider: p("SIM_REASONING_PROVIDER", "gemini"), model: g("SIM_MODEL_REASONING", "gemini-2.5-flash"), temperature: 0.2, thinkingBudget: 0, maxTokens: envInt("SIM_MAX_OUT_CLINICAL_REASONING", 8192) },
+    bias_analysis:        { provider: p("SIM_BIAS_PROVIDER", "gemini"), model: g("SIM_MODEL_BIAS", "gemini-2.5-flash"), temperature: 0.2, thinkingBudget: 0, maxTokens: envInt("SIM_MAX_OUT_BIAS_ANALYSIS", 4096) },
+    clinical_tutor:       { provider: p("SIM_TUTOR_PROVIDER", "gemini"), model: g("SIM_MODEL_TUTOR", "gemini-2.5-flash"), temperature: 0.4, thinkingBudget: 0, maxTokens: envInt("SIM_MAX_OUT_CLINICAL_TUTOR", 4096),
                             fallback: { provider: p("SIM_TUTOR_FALLBACK_PROVIDER", "openai"), model: g("SIM_TUTOR_FALLBACK_MODEL", "gpt-4o-mini"), temperature: 0.4 } },
-    evaluation:           { provider: p("SIM_EVAL_PROVIDER", "gemini"), model: g("SIM_MODEL_EVAL", "gemini-2.5-flash"), temperature: 0.2, thinkingBudget: 0 },
+    evaluation:           { provider: p("SIM_EVAL_PROVIDER", "gemini"), model: g("SIM_MODEL_EVAL", "gemini-2.5-flash"), temperature: 0.2, thinkingBudget: 0, maxTokens: envInt("SIM_MAX_OUT_EVALUATION", 4096) },
     case_authoring:       { provider: p("SIM_AUTHOR_PROVIDER", "gemini"), model: g("SIM_MODEL_AUTHOR", "gemini-2.5-flash"), temperature: 0.5, maxTokens: 16384 },
     // Voice pipeline: cascade (Deepgram Nova-3 STT → Gemini 2.5 Flash → ElevenLabs
     // Flash v2.5 TTS) — the proven fast setup. Deepgram STT is ~0.3s vs ElevenLabs

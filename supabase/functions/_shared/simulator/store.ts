@@ -25,6 +25,8 @@ export interface SimStore {
   appendEvents(encounterId: string, events: SimEvent[]): Promise<void>;
   /** Record model-call telemetry (cost/latency), for evaluation + ops. */
   recordModelCall?(encounterId: string, log: Record<string, unknown>): Promise<void>;
+  /** Batch form of recordModelCall (one DB round-trip). Preferred when present. */
+  recordModelCalls?(encounterId: string, logs: Record<string, unknown>[]): Promise<void>;
   /** Persist a finished encounter's performance for longitudinal analysis and
    *  personalisation of future cases. */
   savePerformance?(record: Record<string, unknown>): Promise<void>;

@@ -46,9 +46,16 @@ function tryParseJson(text: string): unknown {
 
 /** fetch with a hard timeout, so a stalled model call can never hang a turn or
  *  the end-of-case debrief (it aborts and the caller degrades gracefully). */
-async function fetchWithTimeout(url: string, opts: RequestInit, ms: number): Promise<Response> {
+const STT_TIMEOUT_MS = 20_000;   // audio ≤ 120 s; STT normally returns in < 2 s
+const TTS_TIMEOUT_MS = 20_000;   // one sentence/reply; normally < 1 s
+
+async function fetchWithTimeout(url: string, opts: RequestInit, ms: number, external?: AbortSignal): Promise<Response> {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), ms);
+  if (external) {
+    if (external.aborted) ctrl.abort();
+    else external.addEventListener("abort", () => ctrl.abort(), { once: true });
+  }
   try {
     return await fetch(url, { ...opts, signal: ctrl.signal });
   } finally {
@@ -85,7 +92,7 @@ export class OpenAITextProvider implements TextModelProvider {
       method: "POST",
       headers: { Authorization: `Bearer ${this.apiKey}`, "Content-Type": "application/json" },
       body: JSON.stringify(body),
-    }, timeoutMs);
+    }, timeoutMs, req.signal);
     if (!res.ok) throw new Error(`OpenAI ${res.status}: ${(await res.text()).slice(0, 300)}`);
     const data = await res.json();
     const text: string = data.choices?.[0]?.message?.content ?? "";
@@ -126,7 +133,7 @@ export class GeminiTextProvider implements TextModelProvider {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
-    }, timeoutMs);
+    }, timeoutMs, req.signal);
     if (!res.ok) throw new Error(`Gemini ${res.status}: ${(await res.text()).slice(0, 300)}`);
     const data = await res.json();
     const text: string = data.candidates?.[0]?.content?.parts?.map((p: { text?: string }) => p.text ?? "").join("") ?? "";
@@ -158,20 +165,32 @@ export class GeminiTextProvider implements TextModelProvider {
     if (req.system) body.systemInstruction = { parts: [{ text: req.system }] };
 
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${spec.model}:streamGenerateContent?alt=sse&key=${this.apiKey}`;
-    const res = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
-    if (!res.ok || !res.body) throw new Error(`Gemini stream ${res.status}: ${(await res.text().catch(() => "")).slice(0, 300)}`);
+    // Hard timeouts: 15 s to the first byte, then 20 s max idle between chunks, so a
+    // stalled stream can never hang the voice turn (the request is ABORTED, not
+    // left running behind a client-side deadline).
+    const ctrl = new AbortController();
+    let idle = setTimeout(() => ctrl.abort(new Error("Gemini stream timeout (no response)")), req.timeoutMs ?? 15_000);
+    const bump = () => { clearTimeout(idle); idle = setTimeout(() => ctrl.abort(new Error("Gemini stream timeout (idle)")), 20_000); };
+    let res: Response;
+    try {
+      res = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+        signal: ctrl.signal,
+      });
+    } catch (e) { clearTimeout(idle); throw e; }
+    bump();
+    if (!res.ok || !res.body) { clearTimeout(idle); throw new Error(`Gemini stream ${res.status}: ${(await res.text().catch(() => "")).slice(0, 300)}`); }
 
     const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
     let buffer = "";
     let full = "";
     let usage: ModelUsage | undefined;
-    while (true) {
+    try { while (true) {
       const { value, done } = await reader.read();
       if (done) break;
+      bump();
       buffer += value;
       // SSE frames are separated by blank lines; each carries `data: {json}`.
       let nl: number;
@@ -192,7 +211,7 @@ export class GeminiTextProvider implements TextModelProvider {
           if (delta) { full += delta; onDelta(delta); }
         } catch { /* partial JSON across chunks — ignore, next read completes it */ }
       }
-    }
+    } } finally { clearTimeout(idle); }
     return { text: full, json: req.json ? tryParseJson(full) : undefined, usage };
   }
 }
@@ -218,7 +237,7 @@ export class AnthropicTextProvider implements TextModelProvider {
     if (sys) body.system = sys;
     if (req.temperature ?? spec.temperature) body.temperature = req.temperature ?? spec.temperature;
 
-    const res = await fetch("https://api.anthropic.com/v1/messages", {
+    const res = await fetchWithTimeout("https://api.anthropic.com/v1/messages", {
       method: "POST",
       headers: {
         "x-api-key": this.apiKey,
@@ -226,7 +245,7 @@ export class AnthropicTextProvider implements TextModelProvider {
         "Content-Type": "application/json",
       },
       body: JSON.stringify(body),
-    });
+    }, 45_000, req.signal);
     if (!res.ok) throw new Error(`Anthropic ${res.status}: ${(await res.text()).slice(0, 300)}`);
     const data = await res.json();
     const text: string = (data.content ?? []).map((b: { text?: string }) => b.text ?? "").join("");
@@ -248,11 +267,11 @@ export class OpenAISttProvider implements SttProvider {
     const form = new FormData();
     form.append("model", spec.model);
     form.append("file", new Blob([audio as BlobPart], { type: mime }), "audio");
-    const res = await fetch("https://api.openai.com/v1/audio/transcriptions", {
+    const res = await fetchWithTimeout("https://api.openai.com/v1/audio/transcriptions", {
       method: "POST",
       headers: { Authorization: `Bearer ${this.apiKey}` },
       body: form,
-    });
+    }, STT_TIMEOUT_MS);
     if (!res.ok) throw new Error(`OpenAI STT ${res.status}: ${(await res.text()).slice(0, 300)}`);
     const data = await res.json();
     return { text: data.text ?? "" };
@@ -267,11 +286,11 @@ export class OpenAITtsProvider implements TtsProvider {
 
   async synthesize(spec: ModelSpec, text: string): Promise<{ audio: Uint8Array; mime: string }> {
     const format = spec.audioFormat ?? "mp3";
-    const res = await fetch("https://api.openai.com/v1/audio/speech", {
+    const res = await fetchWithTimeout("https://api.openai.com/v1/audio/speech", {
       method: "POST",
       headers: { Authorization: `Bearer ${this.apiKey}`, "Content-Type": "application/json" },
       body: JSON.stringify({ model: spec.model, input: text, voice: spec.voice ?? "alloy", response_format: format }),
-    });
+    }, TTS_TIMEOUT_MS);
     if (!res.ok) throw new Error(`OpenAI TTS ${res.status}: ${(await res.text()).slice(0, 300)}`);
     const buf = new Uint8Array(await res.arrayBuffer());
     return { audio: buf, mime: format === "mp3" ? "audio/mpeg" : `audio/${format}` };
@@ -287,11 +306,11 @@ export class DeepgramSttProvider implements SttProvider {
   async transcribe(spec: ModelSpec, audio: Uint8Array, mime: string): Promise<{ text: string }> {
     const params = new URLSearchParams({ model: spec.model || "nova-3", smart_format: "true" });
     if (spec.language) params.set("language", spec.language);   // "multi" = multilingual
-    const res = await fetch(`https://api.deepgram.com/v1/listen?${params.toString()}`, {
+    const res = await fetchWithTimeout(`https://api.deepgram.com/v1/listen?${params.toString()}`, {
       method: "POST",
       headers: { Authorization: `Token ${this.apiKey}` },
       body: new Blob([audio as BlobPart], { type: mime || "audio/wav" }),
-    });
+    }, STT_TIMEOUT_MS);
     if (!res.ok) throw new Error(`Deepgram STT ${res.status}: ${(await res.text()).slice(0, 300)}`);
     const data = await res.json();
     const alt = data?.results?.channels?.[0]?.alternatives?.[0];
@@ -314,13 +333,13 @@ export class DeepgramTtsProvider implements TtsProvider {
     const model = spec.model || "aura-2-thalia-en";
     const DEFAULT_VOICE = "aura-2-thalia-en";
     const call = async (m: string): Promise<Uint8Array> => {
-      const res = await fetch(
+      const res = await fetchWithTimeout(
         `https://api.deepgram.com/v1/speak?model=${encodeURIComponent(m)}&encoding=mp3`,
         {
           method: "POST",
           headers: { Authorization: `Token ${this.apiKey}`, "Content-Type": "application/json" },
           body: JSON.stringify({ text }),
-        },
+        }, TTS_TIMEOUT_MS,
       );
       if (!res.ok) throw new Error(`Deepgram TTS ${res.status}: ${(await res.text()).slice(0, 300)}`);
       return new Uint8Array(await res.arrayBuffer());
@@ -419,11 +438,11 @@ export class ElevenLabsSttProvider implements SttProvider {
     // model auto-detects (the doctor can speak naturally).
     const lang = (spec.language ?? "").toLowerCase();
     if (/^[a-z]{2,3}$/.test(lang) && lang !== "mul") form.append("language_code", lang);
-    const res = await fetch("https://api.elevenlabs.io/v1/speech-to-text", {
+    const res = await fetchWithTimeout("https://api.elevenlabs.io/v1/speech-to-text", {
       method: "POST",
       headers: { "xi-api-key": this.apiKey },
       body: form,
-    });
+    }, STT_TIMEOUT_MS);
     if (!res.ok) throw new Error(`ElevenLabs STT ${res.status}: ${(await res.text()).slice(0, 300)}`);
     const data = await res.json();
     return { text: (data.text ?? "").trim() };
@@ -439,13 +458,13 @@ export class ElevenLabsTtsProvider implements TtsProvider {
   async synthesize(spec: ModelSpec, text: string): Promise<{ audio: Uint8Array; mime: string }> {
     const voice = spec.voice ?? "21m00Tcm4TlvDq8ikWAM";
     const outputFormat = spec.audioFormat && spec.audioFormat !== "mp3" ? spec.audioFormat : "mp3_44100_128";
-    const res = await fetch(
+    const res = await fetchWithTimeout(
       `https://api.elevenlabs.io/v1/text-to-speech/${voice}?output_format=${outputFormat}`,
       {
         method: "POST",
         headers: { "xi-api-key": this.apiKey, "Content-Type": "application/json", Accept: "audio/mpeg" },
         body: JSON.stringify({ text, model_id: spec.model || "eleven_flash_v2_5" }),
-      },
+      }, TTS_TIMEOUT_MS,
     );
     if (!res.ok) throw new Error(`ElevenLabs TTS ${res.status}: ${(await res.text()).slice(0, 300)}`);
     const buf = new Uint8Array(await res.arrayBuffer());

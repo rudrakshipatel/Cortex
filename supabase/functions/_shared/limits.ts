@@ -8,10 +8,16 @@
 //   • for the simulator helpers: the caller must have a simulator encounter
 //     that started in the last 24 hours (i.e. they are actually playing a case;
 //     after the sim_start_encounter Pro gate that means Pro or the free case).
-// Both checks FAIL OPEN on a database error so an outage never blocks players.
+// hasRecentEncounter fails open on a database error (the daily cap still bounds use).
+// The daily cap does NOT fail open any more (final pass 2026-12-17): if it can't be
+// counted (error / timeout / missing RPC) the call is served from the same bounded
+// per-instance budget as the simulator guard, then refused with a recoverable 503.
 // =============================================================================
 
+import { degradedPolicy, emergencyStopActive, emergencyStopResponse } from "./spend_controls.ts";
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { rpcWithTimeout, takeDegradedBudget, temporarilyUnavailable } from "./sim_guard.ts";
+import { logEvent } from "./log.ts";
 
 /** Generous: a heavy real user stays far below this. Override with AI_DAILY_CAP. */
 export const DAILY_CAP = Number(Deno.env.get("AI_DAILY_CAP") ?? "200");
@@ -22,11 +28,31 @@ export const tooMany = () =>
     message: "You've reached today's limit for this feature. Please try again tomorrow.",
   }), { status: 429, headers: { "Content-Type": "application/json" } });
 
-/** Count one AI call for today; true when the user is over the cap. */
+/** Count one AI call for today. Returns the response to send when the call must
+ *  be refused (429 over the cap, 503 when the cap can't be checked and the bounded
+ *  fallback budget is used up), or null to proceed. */
+export async function dailyCap(service: SupabaseClient, userId: string, feature: string): Promise<Response | null> {
+  if (emergencyStopActive()) {
+    logEvent("warn", "ai_emergency_stop_reject", { feature, user_id: userId });
+    return emergencyStopResponse(feature);
+  }
+  const { data, error } = await rpcWithTimeout(service, "increment_ai_usage", { p_uid: userId });
+  if (error) {
+    if (degradedPolicy() === "closed") {
+      logEvent("error", "ai_cap_degraded_closed", { feature, user_id: userId, code: error.code });
+      return temporarilyUnavailable();
+    }
+    const allowed = takeDegradedBudget(`aux:${userId}`);
+    logEvent(allowed ? "warn" : "error", allowed ? "ai_cap_degraded_allow" : "ai_cap_degraded_reject",
+             { feature, user_id: userId, code: error.code, msg: error.message });
+    return allowed ? null : temporarilyUnavailable();
+  }
+  return Number(data ?? 0) > DAILY_CAP ? tooMany() : null;
+}
+
+/** @deprecated use dailyCap (kept for any caller not yet migrated). */
 export async function overDailyCap(service: SupabaseClient, userId: string): Promise<boolean> {
-  const { data, error } = await service.rpc("increment_ai_usage", { p_uid: userId });
-  if (error) { console.error("increment_ai_usage", error.message); return false; }
-  return Number(data ?? 0) > DAILY_CAP;
+  return (await dailyCap(service, userId, "legacy")) !== null;
 }
 
 /** True when the user started a simulator encounter in the last 24 hours. */
