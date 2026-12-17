@@ -91,6 +91,10 @@ struct SimulatorView: View {
                     // immune to any cloud re-sync) that this encounter was dismissed, so
                     // we never prompt for it again. It was already counted against the
                     // credits it already used — no refund.
+                    if let p = resumePrompt, let c = store.cases.first(where: { $0.id == p.caseId }) {
+                        SimulatorStore.reportSetAside(encounterId: p.encounterId, case: c,
+                                                      reason: "set_aside", phase: p.phase)
+                    }
                     app.setSimInProgressAside()
                     resumePrompt = nil
                 }
@@ -475,6 +479,9 @@ private struct SimCaseDetail: View {
     @State private var showWeekLimit = false
     /// Set when the player opens a case they left part-way (Continue / Start over).
     @State private var resumeOffer: AppState.InProgressSim?
+    /// Set synchronously on the Start tap (before any await), so a double tap
+    /// can't count or start a second encounter while the first is starting.
+    @State private var launching = false
     @EnvironmentObject var sb: SupabaseService
 
     /// Begin the encounter, enforcing the Free/Pro rules:
@@ -482,6 +489,7 @@ private struct SimCaseDetail: View {
     /// • Pro players need Credits once Credits are switched on (the server
     ///   re-checks in sim_start_encounter); until then, the 30-a-week limit.
     private func startCase() {
+        guard !launching, !store.starting else { return }   // single-flight Start
         // The player left THIS case part-way: offer to continue it rather than
         // silently starting a new encounter (the launch-time prompt only runs once
         // per Simulator tab, so after ✕ this is where they come back). Continuing
@@ -511,8 +519,11 @@ private struct SimCaseDetail: View {
     /// if the player leaves before the debrief. The energy + weekly slot were
     /// already spent above, so the saved case never re-charges on resume.
     private func beginAndTrack() {
+        guard !launching else { return }
+        launching = true
         Task {
-            await store.start(caseItem)
+            defer { launching = false }
+            guard await store.start(caseItem) else { return }   // a start was already running
             // Free players get ONE free case, ONE time: it's used up the moment the
             // encounter opens (even if they leave a second later). No resume either.
             if !app.isPro, store.encounterId != nil {
@@ -579,7 +590,7 @@ private struct SimCaseDetail: View {
                             Text(store.busy ? "Preparing…" : "Start Simulation").font(CX.heading(18)).foregroundStyle(CX.onCta)
                             if !store.busy { Image(systemName: "arrow.right").foregroundStyle(CX.onCta) }
                         }.frame(maxWidth: .infinity).padding(.vertical, 4)
-                    }.buttonStyle(PushButtonStyle(face: CX.orange, lip: CX.orangeDark)).disabled(store.busy)
+                    }.buttonStyle(PushButtonStyle(face: CX.orange, lip: CX.orangeDark)).disabled(store.busy || launching)
                 }
                 .padding(.horizontal, 18).padding(.top, 8).padding(.bottom, 30)
             }
@@ -607,6 +618,10 @@ private struct SimCaseDetail: View {
                 resumeOffer = nil
             }
             Button("Start over") {
+                if let p = resumeOffer {
+                    SimulatorStore.reportSetAside(encounterId: p.encounterId, case: caseItem,
+                                                  reason: "start_over", phase: p.phase)
+                }
                 app.setSimInProgressAside()
                 resumeOffer = nil
                 startCase()   // nothing saved now → a normal new start

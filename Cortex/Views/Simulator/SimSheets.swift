@@ -498,7 +498,7 @@ struct SimDebriefView: View {
                 } else if store.debrief == nil, store.debriefText != nil {
                     // FAILED — generation finished but produced no scored debrief.
                     SimDebriefErrorView(message: store.debriefText,
-                                        onRetry: { Task { await store.finish() } },
+                                        onRetry: { Task { await store.retryDebrief() } },
                                         onClose: onClose)
                         .transition(.opacity)
                 } else {

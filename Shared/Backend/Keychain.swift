@@ -41,6 +41,18 @@ enum Keychain {
         return String(data: data, encoding: .utf8)
     }
 
+    /// Whether an item exists: true / false, or nil when the Keychain can't be
+    /// read right now (e.g. errSecInteractionNotAllowed before the first unlock).
+    static func exists(_ account: String) -> Bool? {
+        var q = query(account)
+        q[kSecReturnData as String] = false
+        switch SecItemCopyMatching(q as CFDictionary, nil) {
+        case errSecSuccess: return true
+        case errSecItemNotFound: return false
+        default: return nil
+        }
+    }
+
     static func delete(_ account: String) {
         SecItemDelete(query(account) as CFDictionary)
     }

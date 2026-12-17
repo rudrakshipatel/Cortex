@@ -86,6 +86,22 @@ final class SimulatorStore: ObservableObject {
     private var imageLoading: Set<String> = []
 
     @Published var mentorChat: [SimMentorLine] = []   // Q&A with Dr. Vix, the mentor
+    /// A message about a request the server refused for good (rate limit, input
+    /// too long, feature switched off). Shown as an alert by the encounter.
+    @Published var notice: String?
+    /// True while the rest of a partial debrief is being fetched.
+    @Published var debriefCompleting = false
+    /// The server said this case has ended (`encounter_completed`) → no more turns.
+    private var encounterEnded = false
+    /// A debrief request/poll is running (prevents double-triggering).
+    private var debriefInFlight = false
+    /// The last `debrief_status` the server reported (drives Retry).
+    private var lastDebriefStatus: DebriefStatus?
+    /// The structured error of the last failed turn (nil after a success).
+    private var lastServerError: SimServerError?
+    /// When this encounter was started / resumed (for `simulation_completed`).
+    private var encounterStartedAt: Date?
+    private var completionReported = false
     /// DEBUG marketing demo (MarketingDemo.swift): no server calls at all.
     var demoMode = false
 
@@ -96,6 +112,47 @@ final class SimulatorStore: ObservableObject {
 
     // Cascade voice states: tap to record → send (thinking) → patient speaks.
     enum VoiceState: Equatable { case idle, recording, thinking, speaking, unavailable(String) }
+
+    /// Voice failed for this question (API_CONTRACT.md, "Voice fallback"): the
+    /// encounter switches to the typed input and pre-fills `text` (what was
+    /// heard, when known). Never sent automatically — the player taps send.
+    struct VoiceFallback: Equatable {
+        let id = UUID()
+        let text: String
+    }
+    @Published var voiceFallback: VoiceFallback?
+    static let voiceFallbackMessage = "Voice isn't working right now — you can type your question instead"
+    /// The live transcription's latest partial text (pre-fills the typed input
+    /// if recognition fails mid-question).
+    private var lastPartial = ""
+
+    /// Voice failed: keep the case, turn the mic off, say so, hand over to the
+    /// typed input (pre-filled with `transcript`), and log `voice_failed`.
+    /// `message` = a server-provided explanation (rate limit, 503, …) to show
+    /// instead of the generic one.
+    private func voiceFailed(stage: String, errorType: String, requestId: String? = nil,
+                             transcript: String? = nil, message: String? = nil) {
+        micOn = false
+        stt.stop()
+        lastPartial = ""
+        var p: [String: Any] = ["stage": stage, "error_type": errorType]
+        if let requestId { p["request_id"] = requestId }
+        if let id = encounterId, let c = activeCase {
+            p = Self.simEventProps(id, c, p)
+        }
+        Telemetry.event("voice_failed", p)
+        voiceState = .unavailable(message ?? Self.voiceFallbackMessage)
+        voiceFallback = VoiceFallback(text: (transcript ?? "").trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    /// `error_type` for a failed voice request.
+    private static func voiceErrorType(_ out: VoiceOutcome) -> String {
+        if let w = out.serverError?.wire { return w }
+        if out.timedOut { return "timeout" }
+        if out.netError { return "network" }
+        if let s = out.status, s > 0 { return "http_\(s)" }
+        return "stream_error"
+    }
 
     private let sb = SupabaseService.shared
     // Patient voice: mic → ElevenLabs Scribe v2 Realtime STT (streaming, client-side) →
@@ -117,6 +174,14 @@ final class SimulatorStore: ObservableObject {
         stt.onInputLevel = { wave.ingest($0) }
         cascade.onInputLevel = { wave.ingest($0) }
         cascade.onOutputLevel = { wave.ingest($0) }
+        // A reply clip that can't be played: its text is already on screen, so
+        // the conversation carries on — just log it.
+        cascade.onPlaybackError = { [weak self] in
+            guard let self else { return }
+            var p: [String: Any] = ["stage": "playback", "error_type": "decode_failed"]
+            if let id = self.encounterId, let c = self.activeCase { p = Self.simEventProps(id, c, p) }
+            Telemetry.event("voice_failed", p)
+        }
     }
 
     // MARK: Case list
@@ -129,13 +194,75 @@ final class SimulatorStore: ObservableObject {
         else { loadError = r.error ?? "Couldn't load simulator cases." }
     }
 
+    // MARK: Analytics (PostHog) — parity with the Android app
+    // Every simulation event carries encounter_id, case_slug and specialty.
+
+    static func simEventProps(_ encounterId: String, _ c: SimCase, _ extra: [String: Any] = [:]) -> [String: Any] {
+        var p: [String: Any] = ["encounter_id": encounterId, "case_slug": c.slug, "specialty": c.specialty]
+        for (k, v) in extra { p[k] = v }
+        return p
+    }
+
+    private func simEvent(_ event: String, _ extra: [String: Any] = [:]) {
+        guard let id = encounterId, let c = activeCase else { return }
+        Analytics.capture(event, Self.simEventProps(id, c, extra))
+    }
+
+    /// A saved, unfinished case the player set aside (Cancel on the resume
+    /// prompt, or Start over) — no store state needed.
+    static func reportSetAside(encounterId: String, case c: SimCase, reason: String, phase: String?) {
+        var extra: [String: Any] = ["reason": reason]
+        if let phase { extra["phase"] = phase }
+        Analytics.capture("simulation_abandoned", simEventProps(encounterId, c, extra))
+    }
+
+    /// `simulation_error` from any simulator request (turn or voice).
+    private func reportSimError(kind: SimFailureKind?, serverError: SimServerError?, source: String,
+                                action: String?, status: Int, requestId: String, endpoint: String, latencyMs: Int) {
+        var p: [String: Any] = [
+            "error_type": serverError?.wire ?? kind?.rawValue ?? SimFailureKind.invalidResponse.rawValue,
+            "source": source, "phase": phase.rawValue,
+            "status": status, "http_status": status,
+            "request_id": requestId, "endpoint": endpoint, "latency_ms": latencyMs,
+        ]
+        if let action { p["action"] = action }
+        simEvent("simulation_error", p)
+    }
+
+    /// The action name of a turn input (for analytics): "text", "command", an
+    /// action type, or "audio".
+    private static func actionName(_ input: [String: Any]) -> String {
+        if let a = input["action"] as? [String: Any], let t = a["type"] as? String { return t }
+        if input["text"] != nil { return "text" }
+        if input["command"] != nil { return "command" }
+        return input["audio_base64"] != nil ? "audio" : (input.keys.first ?? "unknown")
+    }
+
+    /// Actions that still make sense once the case has ended.
+    private static let debriefActions: Set<String> = ["end", "complete_debrief", "debrief_status", "monitor"]
+
+    private func resetRequestState() {
+        notice = nil; debriefCompleting = false; encounterEnded = false; debriefInFlight = false
+        lastDebriefStatus = nil; lastServerError = nil; completionReported = false
+    }
+
     // MARK: Encounter lifecycle
-    func start(_ c: SimCase) async {
-        busy = true; defer { busy = false }
-        let r = await sb.simStart(caseId: c.id)
-        if r.proRequired { needsPro = true; return }
-        if r.error == "insufficient_credits" { return }   // top-up sheet shows
-        guard let id = r.encounterId else { loadError = r.error; return }
+    /// A Start is in flight (single-flight: a second tap never starts a second encounter).
+    @Published private(set) var starting = false
+
+    /// Start a new encounter for `c`. One request id per tap (API_CONTRACT.md,
+    /// final pass): the automatic retry inside `simStart` reuses it, so a
+    /// timed-out start that actually landed returns the same encounter.
+    /// Returns false (doing nothing) if a start is already running.
+    @discardableResult
+    func start(_ c: SimCase) async -> Bool {
+        guard !starting else { return false }
+        starting = true; busy = true
+        defer { starting = false; busy = false }
+        let r = await sb.simStart(caseId: c.id, requestId: UUID().uuidString.lowercased())
+        if r.proRequired { needsPro = true; return true }
+        if r.error == "insufficient_credits" { return true }   // top-up sheet shows
+        guard let id = r.encounterId else { loadError = r.error; return true }
         encounterId = id
         activeCase = r.intro.map {
             SimCase(id: c.id, intro: $0, title: c.title, difficulty: c.difficulty,
@@ -146,11 +273,21 @@ final class SimulatorStore: ObservableObject {
         referredSpecialties = []; transferDestination = nil
         score = nil; debriefText = nil; debrief = nil; xpAwarded = false; mentorChat = []
         phase = .history
+        resetRequestState()
+        encounterStartedAt = Date()
+        simEvent("simulation_started")
+        return true
     }
 
     func endEncounter() {
         stopVoice()
+        // Left before the debrief (✕ / back) = abandoned. A Pro case stays saved
+        // and can still be resumed (that then logs simulation_resumed).
+        if phase != .debrief, activeCase != nil {
+            simEvent("simulation_abandoned", ["reason": "closed", "phase": phase.rawValue])
+        }
         activeCase = nil; encounterId = nil; phase = .intro
+        resetRequestState()
     }
 
     /// Re-attach to an encounter the player left unfinished — WITHOUT creating a
@@ -167,6 +304,9 @@ final class SimulatorStore: ObservableObject {
         referredSpecialties = []; transferDestination = nil
         score = nil; debriefText = nil; debrief = nil; xpAwarded = false; mentorChat = []
         examResults = [:]; investigationResults = [:]
+        resetRequestState()
+        encounterStartedAt = Date()
+        simEvent("simulation_resumed", ["phase": phase.rawValue])
         // Restore the live chart (vitals + everything gathered so far) from the backend.
         await refreshMonitor()
         if let m = monitor {
@@ -221,9 +361,10 @@ final class SimulatorStore: ObservableObject {
         }
         guard activeCase != nil, encounterId != nil else { return }
         guard await cascade.requestPermission() else {
-            voiceState = .unavailable("Microphone access is off. Turn it on in Settings ▸ Curion to talk to the patient — or use the text box.")
+            voiceFailed(stage: "permission", errorType: "mic_denied")
             return
         }
+        voiceFallback = nil
         micOn = true
         voiceState = .thinking   // connecting
         sttRetries = 0
@@ -243,7 +384,7 @@ final class SimulatorStore: ObservableObject {
         guard let token = r.token else {
             micOn = false
             if r.error == "insufficient_credits" { voiceState = .idle; return }   // top-up sheet shows
-            voiceState = .unavailable(r.error ?? "Couldn't start live transcription.")
+            voiceFailed(stage: "recognition", errorType: "stt_token")
             return
         }
         stt.onState = { [weak self] st in
@@ -261,13 +402,21 @@ final class SimulatorStore: ObservableObject {
                         await self?.connectStt()
                     }
                 } else {
-                    self.micOn = false; self.stt.stop(); self.voiceState = .unavailable(m)
+                    #if DEBUG
+                    print("🔴[stt] giving up: \(m)")
+                    #endif
+                    self.voiceFailed(stage: "recognition", errorType: "stt_failed", transcript: self.lastPartial)
                 }
             }
+        }
+        stt.onPartial = { [weak self] text in
+            guard let self, self.micOn else { return }
+            self.lastPartial = text
         }
         // ElevenLabs VAD commits a transcript after ~425ms of silence → one question.
         stt.onCommitted = { [weak self] text in
             guard let self, self.micOn else { return }
+            self.lastPartial = ""
             Task { await self.handleCommittedQuestion(text) }
         }
         stt.start(token: token, silenceSecs: 0.425)
@@ -281,12 +430,15 @@ final class SimulatorStore: ObservableObject {
         // Ignore a commit that lands while we're already answering (mic should be muted,
         // but guard anyway so overlapping commits don't double-fire a turn).
         guard voiceState != .thinking, voiceState != .speaking else { return }
+        // Voice and typed turns share `busy`, so they never overlap: let a typed
+        // question / order already in flight finish first.
+        guard await waitUntilIdle(), micOn, encounterId == id, !encounterEnded,
+              voiceState != .thinking, voiceState != .speaking else { return }
         stt.setMuted(true)   // don't transcribe the patient's own reply
         transcript.append(SimTranscriptLine(speaker: .doctor, text: text))
         voiceState = .thinking
         busy = true
         let flags = VoiceFlags()
-        var netError = false
         // Resume listening once the reply finishes playing.
         cascade.onPlaybackFinished = { [weak self] in
             guard let self else { return }
@@ -294,19 +446,107 @@ final class SimulatorStore: ObservableObject {
             self.voiceState = self.micOn ? .recording : .idle
         }
         cascade.startQueue()
-        do {
-            try await sb.simVoiceStream(encounterId: id, caseId: c.id, text: text,
-                                        sttSeconds: stt.takeStreamedSeconds()) { [weak self] frame in
-                self?.handleVoiceFrame(frame, flags: flags, tStop: Date())
-            }
-        } catch {
-            flags.sawError = true
-            netError = Self.isNetworkError(error)
-        }
+        let out = await streamVoiceTurn(encounterId: id, caseId: c.id, text: text,
+                                        sttSeconds: stt.takeStreamedSeconds(), flags: flags, tStop: Date())
         cascade.endQueue()   // drains → onPlaybackFinished (even with no audio) → unmute
         busy = false
         if sb.outOfCredits { micOn = false; stt.stop(); voiceState = .idle; return }
-        if netError { micOn = false; stt.stop(); voiceState = .unavailable(Self.connectivityMessage) }
+        guard flags.sawError, !flags.gotReply, encounterId == id else { return }
+        // The question didn't get through (upload / server error): take its line
+        // back out of the transcript and hand it to the typed input instead.
+        if transcript.last?.speaker == .doctor, transcript.last?.text == text { transcript.removeLast() }
+        if let se = out.serverError, handleFinalVoiceError(se, transcript: text, requestId: out.requestId) { return }
+        voiceFailed(stage: out.netError || out.status == 0 ? "upload" : "server",
+                    errorType: Self.voiceErrorType(out), requestId: out.requestId, transcript: text)
+    }
+
+    /// Outcome of one streamed voice request (after its same-id retries).
+    private struct VoiceOutcome {
+        var requestId = ""
+        var status: Int?
+        var serverError: SimServerError?
+        var netError = false
+        var timedOut = false
+    }
+
+    /// Stream one voice turn with a single request_id, retrying the SAME id on
+    /// `request_in_progress` / `state_conflict` (contract §3) while nothing has
+    /// streamed yet. Reports `simulation_error` for a failure.
+    private func streamVoiceTurn(encounterId id: String, caseId: String, text: String? = nil,
+                                 audioB64: String = "", sttSeconds: Double = 0,
+                                 flags: VoiceFlags, tStop: Date,
+                                 requestId: String = UUID().uuidString) async -> VoiceOutcome {
+        var out = VoiceOutcome()
+        out.requestId = requestId
+        var retry = SimRetryState()
+        let t0 = Date()
+        while true {
+            do {
+                if let text {
+                    try await sb.simVoiceStream(encounterId: id, caseId: caseId, text: text,
+                                                sttSeconds: sttSeconds, requestId: requestId) { [weak self] frame in
+                        self?.handleVoiceFrame(frame, flags: flags, tStop: tStop)
+                    }
+                } else {
+                    try await sb.simVoiceStream(encounterId: id, caseId: caseId, audioBase64: audioB64,
+                                                mime: "audio/mp4", requestId: requestId) { [weak self] frame in
+                        self?.handleVoiceFrame(frame, flags: flags, tStop: tStop)
+                    }
+                }
+                out.status = nil; out.serverError = nil
+            } catch SupabaseService.SBError.http(let code, let body) {
+                out.status = code
+                let se = SimServerError.classify(status: code, body: body)
+                out.serverError = se
+                if !flags.gotAudio, flags.heard.isEmpty, encounterId == id,
+                   case .retrySameId(let delay) = retry.next(after: se) {
+                    try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                    continue
+                }
+                flags.sawError = true
+            } catch {
+                flags.sawError = true
+                out.netError = Self.isNetworkError(error)
+                out.timedOut = Telemetry.reason(error) == "timeout"
+                out.status = 0
+            }
+            break
+        }
+        if flags.sawError {
+            let kind: SimFailureKind = out.status == 0
+                ? (out.timedOut ? .timeout : (out.netError ? .network : .invalidResponse))
+                : SimFailureKind.classify(status: out.status ?? 200, body: nil)
+            reportSimError(kind: kind, serverError: out.serverError, source: "voice", action: "voice",
+                           status: out.status ?? 200, requestId: requestId, endpoint: "simulator-voice",
+                           latencyMs: Int(Date().timeIntervalSince(t0) * 1000))
+        }
+        return out
+    }
+
+    /// A contract error with a message on a voice turn (rate limited, too long,
+    /// switched off, 503 temporarily unavailable after its one same-id retry):
+    /// stop the mic, show the server's message, and hand the question to the
+    /// typed input. The case has ended → go to the debrief. True when handled.
+    private func handleFinalVoiceError(_ se: SimServerError, transcript: String? = nil,
+                                       requestId: String? = nil) -> Bool {
+        if case .encounterCompleted = se { handleFinal(se, endpoint: "simulator-voice"); return true }
+        guard let msg = se.userMessage else { return false }
+        if case .rateLimited = se { Analytics.capture("rate_limited", ["endpoint": "simulator-voice"]) }
+        if case .temporarilyUnavailable = se { Analytics.capture("temporarily_unavailable", ["endpoint": "simulator-voice"]) }
+        voiceFailed(stage: "server", errorType: se.wire ?? "server_error", requestId: requestId,
+                    transcript: transcript, message: msg)
+        return true
+    }
+
+    /// Wait (up to a turn's timeout) until no other request is in flight.
+    /// Returns false if something is still busy after that.
+    private func waitUntilIdle() async -> Bool {
+        guard busy else { return true }
+        let deadline = Date().addingTimeInterval(SimTimeouts.turn + 5)
+        while busy, Date() < deadline {
+            try? await Task.sleep(nanoseconds: 150_000_000)
+        }
+        return !busy
     }
 
     /// Shared NDJSON frame handler for the streamed voice reply.
@@ -368,7 +608,7 @@ final class SimulatorStore: ObservableObject {
     private func startRecording() async {
         guard encounterId != nil else { return }
         guard await cascade.requestPermission() else {
-            voiceState = .unavailable("Microphone access is off. Turn it on in Settings ▸ Curion to talk to the patient — or use the text box.")
+            voiceFailed(stage: "permission", errorType: "mic_denied")
             return
         }
         // Auto end-of-speech: when the doctor stops talking, send automatically
@@ -387,15 +627,12 @@ final class SimulatorStore: ObservableObject {
             }
         }
         do { try cascade.startRecording(); voiceState = .recording }
-        catch { voiceState = .unavailable((error as NSError).localizedDescription) }
+        catch { voiceFailed(stage: "recognition", errorType: "recorder_failed") }
     }
 
     /// Holder for streaming flags (mutated from the frame callback).
     private final class VoiceFlags { var gotAudio = false; var sawError = false; var heard = ""; var gotReply = false }
 
-    /// Shown when a voice turn can't go through because the connection is weak/down —
-    /// so the patient going silent is explained rather than leaving a stuck "Listening".
-    static let connectivityMessage = "Weak or no connection — the patient's reply couldn't come through. Check your network, then tap the mic to try again."
 
     /// True when an error is a connectivity failure (timeout / no internet / lost
     /// connection / DNS / TLS) rather than a server or app error.
@@ -417,47 +654,65 @@ final class SimulatorStore: ObservableObject {
         let tStop = Date()   // user stopped speaking (SIM_DEBUG_TIMING)
         voiceState = .thinking
         guard let c = activeCase, let id = encounterId else { voiceState = .idle; return }
+        // Voice and typed turns share `busy`, so they never overlap.
+        guard await waitUntilIdle(), encounterId == id, !encounterEnded else { resumeOrIdle(); return }
 
         // ---- Low-latency streaming path: play the patient sentence-by-sentence as
-        // the reply generates + synthesizes. Falls back to the batch turn on error.
+        // the reply generates + synthesizes. Falls back to the batch turn on error —
+        // with the SAME request_id, so a request the server already ran is replayed.
         busy = true
+        let requestId = UUID().uuidString
         let flags = VoiceFlags()
-        var netError = false
         cascade.onPlaybackFinished = { [weak self] in self?.resumeOrIdle() }
         cascade.startQueue()
-        do {
-            try await sb.simVoiceStream(encounterId: id, caseId: c.id, audioBase64: audioB64, mime: "audio/mp4") { [weak self] frame in
-                self?.handleVoiceFrame(frame, flags: flags, tStop: tStop)
-            }
-        } catch {
-            flags.sawError = true
-            netError = Self.isNetworkError(error)
-        }
+        let out = await streamVoiceTurn(encounterId: id, caseId: c.id, audioB64: audioB64,
+                                        flags: flags, tStop: tStop, requestId: requestId)
         cascade.endQueue()
         busy = false
 
         // Out of AI credits → stop voice; the encounter view shows the top-up sheet.
         if sb.outOfCredits { micOn = false; voiceState = .idle; return }
-        // Weak/absent connection → say so instead of silently looping on "Listening".
-        if netError { micOn = false; voiceState = .unavailable(Self.connectivityMessage); return }
-        if flags.sawError { await fallbackBatchTurn(audioB64: audioB64); return }
+        // Weak/absent connection → hand over to the typed input instead of
+        // silently looping on "Listening".
+        if out.netError {
+            voiceFailed(stage: "upload", errorType: Self.voiceErrorType(out), requestId: requestId,
+                        transcript: flags.heard)
+            return
+        }
+        // 400 / 402 / 409 / 429 / 503 are final for this request — never fall back.
+        if let se = out.serverError, handleFinalVoiceError(se, transcript: flags.heard, requestId: requestId) { return }
+        if flags.sawError {
+            if SimVoicePolicy.shouldFallBackToBatch(status: out.status, serverError: out.serverError,
+                                                    isNetworkError: out.netError, inStreamError: true) {
+                await fallbackBatchTurn(audioB64: audioB64, requestId: requestId)
+            } else {
+                voiceFailed(stage: out.status == 0 ? "upload" : "server", errorType: Self.voiceErrorType(out),
+                            requestId: requestId, transcript: flags.heard)
+            }
+            return
+        }
         // No speech recognised → don't show "didn't catch that", just keep listening.
         if flags.heard.isEmpty { resumeOrIdle(); return }
         // A real question was heard but streaming produced no reply → try the batch turn.
-        if !flags.gotReply { await fallbackBatchTurn(audioB64: audioB64); return }
+        if !flags.gotReply { await fallbackBatchTurn(audioB64: audioB64, requestId: requestId); return }
         if !flags.gotAudio { resumeOrIdle() }   // reply text arrived, but no audio → keep listening
     }
 
     /// The previous one-shot voice path — used when streaming is unavailable
-    /// (e.g. `simulator-voice` not deployed) so voice always works.
-    private func fallbackBatchTurn(audioB64: String) async {
+    /// (e.g. `simulator-voice` not deployed) so voice always works. Reuses the
+    /// voice request's `requestId` (contract §2).
+    private func fallbackBatchTurn(audioB64: String, requestId: String) async {
+        guard !busy else { resumeOrIdle(); return }
         voiceState = .thinking; busy = true
-        let resp = await turn(["audio_base64": audioB64, "mime": "audio/mp4"])
+        let resp = await turn(["audio_base64": audioB64, "mime": "audio/mp4"], requestId: requestId)
         busy = false
-        // Hard failure (almost always connectivity) → stop + explain, don't loop silently.
+        // Hard failure → stop + hand over to the typed input, don't loop silently.
         guard let resp else {
-            micOn = false
-            voiceState = sb.outOfCredits ? .idle : .unavailable(Self.connectivityMessage)
+            if encounterEnded { return }                       // going to the debrief
+            if sb.outOfCredits { micOn = false; voiceState = .idle; return }
+            voiceFailed(stage: lastServerError == nil ? "upload" : "server",
+                        errorType: lastServerError?.wire ?? "batch_failed", requestId: requestId,
+                        message: lastServerError?.userMessage)
             return
         }
         let heard = (resp["heardText"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -473,8 +728,10 @@ final class SimulatorStore: ObservableObject {
             cascade.onPlaybackFinished = { [weak self] in self?.resumeOrIdle() }
             cascade.play(audioData)
         } else if let ve = resp["voiceError"] as? String {
-            micOn = false
-            voiceState = .unavailable("Voice — \(ve)")
+            #if DEBUG
+            print("🔴 sim voice error: \(ve)")
+            #endif
+            voiceFailed(stage: "server", errorType: "voice_error", requestId: requestId)
         } else {
             resumeOrIdle()   // text arrived, no audio → keep listening
         }
@@ -483,18 +740,78 @@ final class SimulatorStore: ObservableObject {
     // MARK: Turn-based engine (everything routes through the Orchestrator)
 
     /// One Orchestrator turn. Returns the structured `response` object, or nil.
-    private func turn(_ input: [String: Any]) async -> [String: Any]? {
+    ///
+    /// `requestId` identifies ONE user-initiated request (contract §1): a new tap
+    /// gets a new id (the default); a retry of the same request passes the same
+    /// id. `request_in_progress` / `state_conflict` are retried here with that
+    /// id (contract §3); other failures are final for this call.
+    private func turn(_ input: [String: Any], requestId: String = UUID().uuidString,
+                      debriefMode: String? = nil, timeout: TimeInterval = SimTimeouts.turn) async -> [String: Any]? {
         guard !demoMode, let id = encounterId, let c = activeCase else { return nil }
-        let r = await sb.simTurn(encounterId: id, caseId: c.id, input: input)
+        let action = Self.actionName(input)
+        // The case has ended → stop sending turns (only the debrief remains).
+        if encounterEnded, !Self.debriefActions.contains(action) { return nil }
+        var retry = SimRetryState()
+        var r = SimTurnResult()
+        while true {
+            r = await sb.simTurn(encounterId: id, caseId: c.id, input: input,
+                                 requestId: requestId, debriefMode: debriefMode, timeout: timeout)
+            guard r.response == nil, encounterId == id,
+                  case .retrySameId(let delay) = retry.next(after: r.serverError) else { break }
+            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            guard encounterId == id else { return nil }
+        }
+        guard encounterId == id else { return nil }   // the player left this case meanwhile
+        lastServerError = r.serverError
+        if r.failure != nil {
+            reportSimError(kind: r.failure, serverError: r.serverError, source: "turn", action: action,
+                           status: r.status, requestId: requestId, endpoint: "simulator-turn",
+                           latencyMs: r.latencyMs)
+        }
         if r.proRequired { needsPro = true; return nil }
         if r.error == "insufficient_credits" { return nil }   // top-up sheet shows
         if let resp = r.response {
             if let m = resp["monitor"] as? [String: Any], let mon = SimMonitor(m) { monitor = mon }
             return resp
         }
+        if let se = r.serverError { handleFinal(se, endpoint: "simulator-turn", action: action) }
         loadError = r.error
         return nil
     }
+
+    /// Act on a final contract error (§3): rate limit / too long / switched off
+    /// → tell the player (no automatic retry); case ended → go to the debrief.
+    private func handleFinal(_ se: SimServerError, endpoint: String, action: String = "") {
+        switch se {
+        case .encounterCompleted:
+            guard !encounterEnded else { return }
+            encounterEnded = true
+            stopVoice()
+            // The debrief requests themselves never trigger another debrief.
+            guard !Self.debriefActions.contains(action) || action == "monitor" else { return }
+            Task { [weak self] in
+                guard let self, await self.waitUntilIdle(), self.phase != .debrief else { return }
+                await self.finish()
+            }
+        case .rateLimited(let msg, _):
+            Analytics.capture("rate_limited", ["endpoint": endpoint])
+            notice = msg
+        case .inputTooLong(let msg), .featureDisabled(let msg):
+            notice = msg
+        case .temporarilyUnavailable(let msg, _):
+            // The one same-id auto-retry already ran (SimRetryState). The case
+            // state is untouched; the player can simply try again. A debrief
+            // request shows the message on the debrief screen (with Try again).
+            Analytics.capture("temporarily_unavailable", ["endpoint": endpoint])
+            if !Self.debriefActions.contains(action) { notice = msg }
+        default:
+            break
+        }
+    }
+
+    /// True when the last failed turn was refused for good with a message for
+    /// the player (so callers shouldn't retry or invent a reply).
+    private var lastErrorWasFinal: Bool { lastServerError?.isFinal == true }
 
     /// Pull the current monitor (vitals + chart) without any side effect — used
     /// when the immersive encounter first opens.
@@ -521,6 +838,10 @@ final class SimulatorStore: ObservableObject {
     func command(_ text: String) async {
         let t = text.trimmingCharacters(in: .whitespaces)
         guard !t.isEmpty, !busy else { return }
+        if SimInputLimits.exceeds(t, max: SimInputLimits.command) {
+            notice = "Please keep the order under \(SimInputLimits.command) characters."
+            return
+        }
         busy = true; defer { busy = false }
         _ = await turn(["command": t])
     }
@@ -569,6 +890,10 @@ final class SimulatorStore: ObservableObject {
     func askDrVix(_ question: String) async {
         let q = question.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty, !busy else { return }
+        if SimInputLimits.exceeds(q, max: SimInputLimits.question) {
+            notice = "Please keep your question under 1,000 characters."
+            return
+        }
         mentorChat.append(SimMentorLine(fromMentor: false, text: q))
         busy = true; defer { busy = false }
         if let resp = await turn(["action": ["type": "mentor", "text": q]]) {
@@ -578,7 +903,7 @@ final class SimulatorStore: ObservableObject {
             if let err = resp["tutorError"] as? String, !err.isEmpty {
                 mentorChat.append(SimMentorLine(fromMentor: true, text: "⚙︎ mentor AI unavailable — \(err)"))
             }
-        } else {
+        } else if lastServerError?.userMessage == nil {   // a refused request shows its own notice
             mentorChat.append(SimMentorLine(fromMentor: true, text: "I couldn't reach the server just now — please try again."))
         }
     }
@@ -587,16 +912,29 @@ final class SimulatorStore: ObservableObject {
     func ask(_ text: String) async {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty, !busy else { return }
+        if SimInputLimits.exceeds(t, max: SimInputLimits.question) {
+            notice = "Please keep your question under 1,000 characters."
+            return
+        }
         transcript.append(SimTranscriptLine(speaker: .doctor, text: t))
         busy = true; defer { busy = false }
         // Every question must get a visible answer. A turn can fail transiently
         // (a model rate blip); retry once before falling back so the patient never
-        // appears to ignore the doctor.
-        var reply = replyText(await turn(["text": t]))
-        if reply == nil {
+        // appears to ignore the doctor. The retry is the SAME request (same id),
+        // so a question the server already answered is replayed, not re-asked.
+        let requestId = UUID().uuidString
+        let eid = encounterId
+        var reply = replyText(await turn(["text": t], requestId: requestId))
+        // Never on top of an error the server explained (e.g. 503 temporarily
+        // unavailable, which `turn` already retried once after retry_after_seconds).
+        if reply == nil, !lastErrorWasFinal, lastServerError?.userMessage == nil, !encounterEnded, encounterId == eid {
             try? await Task.sleep(nanoseconds: 700_000_000)
-            reply = replyText(await turn(["text": t]))
+            reply = replyText(await turn(["text": t], requestId: requestId))
         }
+        // Refused with a message (rate limit etc.) or the case ended → the notice /
+        // debrief explains it; don't put words in the patient's mouth.
+        if reply == nil, encounterEnded || lastServerError?.userMessage != nil { return }
+        guard encounterId == eid else { return }
         transcript.append(SimTranscriptLine(speaker: .patient,
             text: reply ?? "Sorry, I didn't catch that — could you ask that again?"))
     }
@@ -653,13 +991,30 @@ final class SimulatorStore: ObservableObject {
         imageLoading.remove(name)
     }
 
-    /// Order several tests at once ("Send N to the lab").
+    /// Order several tests at once ("Send N to the lab"). One `investigate_many`
+    /// request (≤ 12 keys each, ordered sequentially server-side); an OLD server
+    /// answers it without `results` → the original one-by-one loop.
     func orderMany(_ keys: [String]) async {
         guard !busy else { return }
         busy = true; defer { busy = false }
-        for k in keys where investigationResults[k] == nil {
-            if let resp = await turn(["action": ["type": "investigate", "key": k]]) {
-                investigationResults[k] = (resp["reply"] as? String) ?? "Result pending."
+        let todo = keys.filter { investigationResults[$0] == nil }.uniqued()
+        for batch in InvestigateManyParser.batches(todo) {
+            let resp = await turn(["action": ["type": "investigate_many", "keys": batch]])
+            if let results = InvestigateManyParser.results(resp) {
+                for r in results where batch.contains(r.key) {
+                    investigationResults[r.key] = r.reply ?? "Result pending."
+                }
+                continue
+            }
+            // The request failed → stop (re-ordering blind could order twice).
+            guard resp != nil else { return }
+            // Old server ("Unknown action", no `results`) → sequential fallback.
+            for k in batch where investigationResults[k] == nil {
+                if let resp = await turn(["action": ["type": "investigate", "key": k]]) {
+                    investigationResults[k] = (resp["reply"] as? String) ?? "Result pending."
+                } else if lastErrorWasFinal || encounterEnded || lastServerError?.userMessage != nil {
+                    return
+                }
             }
         }
     }
@@ -713,21 +1068,120 @@ final class SimulatorStore: ObservableObject {
         return out.joined(separator: " ")
     }
 
+    /// End the case and get the scored debrief (contract §1): `end` with
+    /// `debrief_mode: "async"`, then poll `debrief_status` every 2.5 s for up to
+    /// 120 s. An OLD server ignores the mode and returns the report at once.
     func finish() async {
-        guard !busy else { return }
+        guard !busy, !debriefInFlight else { return }
         // Discharging the patient ends the conversation — kill the mic immediately
         // so it never keeps listening on the debrief screen.
         stopVoice()
-        busy = true; defer { busy = false }
+        busy = true; debriefInFlight = true
         phase = .debrief
-        if let resp = await turn(["action": ["type": "end"]]),
-           let report = resp["report"] as? [String: Any] {
-            score = (report["evaluation"] as? [String: Any]).flatMap(SimScore.init(evaluation:))
-            debriefText = Self.debriefString(report)
-            debrief = Self.buildDebrief(report)
-        } else {
-            debriefText = loadError ?? "Couldn't generate the debrief."
+        debriefText = nil; debrief = nil   // a retry shows the loading state again
+        let outcome = await requestDebrief("end")
+        busy = false; debriefInFlight = false
+        await handleDebrief(outcome)
+    }
+
+    /// Debrief "Try again". After the server reported the generation `failed`,
+    /// retry with `complete_debrief` (async); otherwise (the end request never
+    /// got through, or an old server) send `end` again — idempotent on the new
+    /// server, which returns the stored report.
+    func retryDebrief() async {
+        guard lastDebriefStatus == .failed else { await finish(); return }
+        guard !busy, !debriefInFlight else { return }
+        busy = true; debriefInFlight = true
+        debriefText = nil; debrief = nil
+        let outcome = await requestDebrief("complete_debrief")
+        busy = false; debriefInFlight = false
+        await handleDebrief(outcome)
+    }
+
+    private enum DebriefOutcome {
+        case report([String: Any], partial: Bool)
+        case failed(reason: String)
+        case left        // the player closed the case meanwhile
+    }
+
+    /// Send `action` (end / complete_debrief) in async mode and poll until the
+    /// report is ready, fails, or 120 s pass.
+    private func requestDebrief(_ action: String) async -> DebriefOutcome {
+        let enc = encounterId
+        var resp = await turn(["action": ["type": action]], debriefMode: "async",
+                              timeout: SimTimeouts.syncDebrief)
+        guard encounterId == enc else { return .left }
+        guard resp != nil else { return .failed(reason: "request_failed") }
+        let started = Date()
+        while true {
+            if let resp {
+                let report = resp["report"] as? [String: Any]
+                let status = resp["debrief_status"] as? String
+                lastDebriefStatus = status.flatMap(DebriefStatus.init(rawValue:))
+                switch DebriefPlanner.step(status: status, hasReport: report != nil,
+                                           pendingCount: Self.pendingOf(report).count) {
+                case .show(let partial): return .report(report ?? [:], partial: partial)
+                case .failed: return .failed(reason: status ?? "no_report")
+                case .poll: break
+                }
+            }
+            // Still processing (or a poll blip) → wait and ask again, up to 120 s.
+            if DebriefPlanner.timedOut(started: started, now: Date()) { return .failed(reason: "poll_timeout") }
+            try? await Task.sleep(nanoseconds: UInt64(DebriefPlanner.pollInterval * 1_000_000_000))
+            guard encounterId == enc else { return .left }
+            resp = await turn(["action": ["type": "debrief_status"]], timeout: SimTimeouts.debriefStatus)
+            guard encounterId == enc else { return .left }
         }
+    }
+
+    private func handleDebrief(_ outcome: DebriefOutcome) async {
+        switch outcome {
+        case .left:
+            return
+        case .failed(let reason):
+            debriefText = loadError ?? "Couldn't generate the debrief."
+            simEvent("debrief_failed", ["reason": reason])
+        case .report(let report, let partial):
+            applyReport(report)
+            reportCompleted(debriefStatus: partial ? "partial" : "complete")
+            // The server saved the debrief PARTIAL (its clinical-reasoning step
+            // timed out): show it now, and fetch the rest in the background.
+            if partial {
+                simEvent("debrief_partial", ["pending": Self.pendingOf(report).joined(separator: ",")])
+                await completeDebrief()
+            }
+        }
+    }
+
+    /// Ask the server to finish a partial debrief (`complete_debrief`, async).
+    /// The partial one stays on screen if this fails; it is kept server-side too.
+    func completeDebrief() async {
+        guard !debriefCompleting, !debriefInFlight else { return }
+        let enc = encounterId
+        debriefCompleting = true; debriefInFlight = true
+        let outcome = await requestDebrief("complete_debrief")
+        debriefCompleting = false; debriefInFlight = false
+        guard encounterId == enc, case .report(let report, _) = outcome else { return }
+        applyReport(report)
+    }
+
+    private func applyReport(_ report: [String: Any]) {
+        score = (report["evaluation"] as? [String: Any]).flatMap(SimScore.init(evaluation:))
+        debriefText = Self.debriefString(report)
+        debrief = Self.buildDebrief(report)
+    }
+
+    /// `simulation_completed`, once per encounter, when its debrief first lands.
+    private func reportCompleted(debriefStatus: String) {
+        guard !completionReported else { return }
+        completionReported = true
+        var extra: [String: Any] = ["debrief_status": debriefStatus]
+        if let t = encounterStartedAt { extra["duration_s"] = Int(Date().timeIntervalSince(t)) }
+        simEvent("simulation_completed", extra)
+    }
+
+    static func pendingOf(_ report: [String: Any]?) -> [String] {
+        (report?["pending"] as? [Any] ?? []).map { "\($0)" }.filter { !$0.isEmpty }
     }
 
     /// Build the structured debrief (score, competencies, analysis lists) from the report.

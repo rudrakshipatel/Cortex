@@ -316,7 +316,7 @@ struct LeaguesView: View {
         if let me = members.first(where: { $0.player_id == SupabaseService.shared.userId }) {
             // Zones are a third of the room the player actually finished in.
             let size = members.count
-            if let reward = app.applyLeagueResult(rank: me.rank, groupSize: size) {
+            if let reward = app.applyLeagueResult(rank: me.rank, groupSize: size, week: week) {
                 promotion = reward                              // promoted → celebrate
             } else if let setback = app.applyLeagueDemotion(rank: me.rank, groupSize: size) {
                 app.pendingSetback = setback                    // demoted → commiserate

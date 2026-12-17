@@ -17,6 +17,8 @@ struct CortexApp: App {
         CXFonts.register()   // bundled Instrument Serif display face
         // Boot PostHog analytics (no-op until a real phc_… key is set).
         Analytics.start()
+        // Shared code (backend / profile sync) reports events + non-fatal errors here.
+        Telemetry.sink = { Analytics.capture($0, $1) }
         // Haptics / sounds (Me ▸ Feedback). Only the player app turns this on.
         Feedback.isEnabled = true
     }
@@ -42,6 +44,8 @@ struct CortexApp: App {
                 .onChange(of: scenePhase) { _, phase in
                     if phase == .active {
                         app.refreshForNewDay()
+                        // A profile load that failed earlier retries now, not at its next backoff.
+                        app.retryBindIfNeeded()
                         Task { await RateUsCenter.shared.refresh() }
                     } else {
                         // Persist this account's progress when leaving the foreground.

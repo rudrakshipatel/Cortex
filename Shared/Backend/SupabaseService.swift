@@ -14,17 +14,23 @@ final class SupabaseService: ObservableObject {
     }
 
     /// Keychain account names for the bearer tokens (the only true secrets).
+    /// Production: exactly these names. Staging / unconfigured builds get an
+    /// environment suffix (StorageNamespace), so a production session is never
+    /// sent to staging and vice versa.
     private enum K {
-        static let adminToken   = "cx.sbToken"
-        static let adminRefresh = "cx.sbRefresh"
-        static let userToken    = "cx.sbUserToken"
-        static let userRefresh  = "cx.sbUserRefresh"
+        static let adminToken   = StorageNamespace.keychainAccount("cx.sbToken")
+        static let adminRefresh = StorageNamespace.keychainAccount("cx.sbRefresh")
+        static let userToken    = StorageNamespace.keychainAccount("cx.sbUserToken")
+        static let userRefresh  = StorageNamespace.keychainAccount("cx.sbUserRefresh")
     }
+    /// Session details (email, user id, name): `UserDefaults.standard` in
+    /// production, a separate suite in staging / unconfigured builds.
+    private static var store: UserDefaults { StorageNamespace.defaults }
 
     /// One-time move of any tokens left in UserDefaults by older builds into the
     /// Keychain, then scrub them from the plist.
     private static func migrateLegacyTokensIfNeeded() {
-        let d = UserDefaults.standard
+        let d = SupabaseService.store
         for key in [K.adminToken, K.adminRefresh, K.userToken, K.userRefresh] {
             if Keychain.get(key) == nil, let legacy = d.string(forKey: key) {
                 Keychain.set(legacy, for: key)
@@ -35,18 +41,18 @@ final class SupabaseService: ObservableObject {
 
     // Tokens live in the Keychain (encrypted, excluded from backups); emails are
     // not secrets and stay in UserDefaults.
-    @Published private(set) var adminEmail: String? = UserDefaults.standard.string(forKey: "cx.sbEmail")
+    @Published private(set) var adminEmail: String? = SupabaseService.store.string(forKey: "cx.sbEmail")
     private var adminToken: String? { didSet { Keychain.set(adminToken, for: K.adminToken) } }
     private var refreshToken: String? { didSet { Keychain.set(refreshToken, for: K.adminRefresh) } }
 
     // MARK: Player account (Sign in with Google / Apple)
-    @Published private(set) var userEmail: String? = UserDefaults.standard.string(forKey: "cx.sbUserEmail")
+    @Published private(set) var userEmail: String? = SupabaseService.store.string(forKey: "cx.sbUserEmail")
     /// The signed-in player's auth user id — the key for their cloud profile and
     /// their leaderboard identity. Not a secret, so it stays in UserDefaults.
-    @Published private(set) var userId: String? = UserDefaults.standard.string(forKey: "cx.sbUserId")
+    @Published private(set) var userId: String? = SupabaseService.store.string(forKey: "cx.sbUserId")
     /// The account holder's name as the provider reported it (Google/Apple put it
     /// in `user_metadata`). Nil for email-code sign-ins, which carry no name.
-    @Published private(set) var userName: String? = UserDefaults.standard.string(forKey: "cx.sbUserName")
+    @Published private(set) var userName: String? = SupabaseService.store.string(forKey: "cx.sbUserName")
     private var userToken: String? { didSet { Keychain.set(userToken, for: K.userToken) } }
 
     // MARK: AI credits
@@ -132,9 +138,9 @@ final class SupabaseService: ObservableObject {
         userEmail = user?.email
         userId = user?.id
         userName = user?.name
-        UserDefaults.standard.set(user?.email, forKey: "cx.sbUserEmail")
-        UserDefaults.standard.set(user?.id, forKey: "cx.sbUserId")
-        UserDefaults.standard.set(user?.name, forKey: "cx.sbUserName")
+        SupabaseService.store.set(user?.email, forKey: "cx.sbUserEmail")
+        SupabaseService.store.set(user?.id, forKey: "cx.sbUserId")
+        SupabaseService.store.set(user?.name, forKey: "cx.sbUserName")
         return user?.email
     }
 
@@ -145,9 +151,9 @@ final class SupabaseService: ObservableObject {
         userName = nil
         credits = nil
         Keychain.delete(K.userRefresh)
-        UserDefaults.standard.removeObject(forKey: "cx.sbUserEmail")
-        UserDefaults.standard.removeObject(forKey: "cx.sbUserId")
-        UserDefaults.standard.removeObject(forKey: "cx.sbUserName")
+        SupabaseService.store.removeObject(forKey: "cx.sbUserEmail")
+        SupabaseService.store.removeObject(forKey: "cx.sbUserId")
+        SupabaseService.store.removeObject(forKey: "cx.sbUserName")
     }
 
     // MARK: Email sign-in (6-digit code)
@@ -191,9 +197,9 @@ final class SupabaseService: ObservableObject {
         userId = userObj?["id"] as? String
         userEmail = (userObj?["email"] as? String) ?? email
         userName = userObj.flatMap(Self.providerName(from:))
-        UserDefaults.standard.set(userEmail, forKey: "cx.sbUserEmail")
-        UserDefaults.standard.set(userId, forKey: "cx.sbUserId")
-        UserDefaults.standard.set(userName, forKey: "cx.sbUserName")
+        SupabaseService.store.set(userEmail, forKey: "cx.sbUserEmail")
+        SupabaseService.store.set(userId, forKey: "cx.sbUserId")
+        SupabaseService.store.set(userName, forKey: "cx.sbUserName")
         return userEmail
     }
 
@@ -223,38 +229,144 @@ final class SupabaseService: ObservableObject {
         userId = user.id
         userEmail = user.email
         userName = user.name
-        UserDefaults.standard.set(user.id, forKey: "cx.sbUserId")
-        UserDefaults.standard.set(user.name, forKey: "cx.sbUserName")
+        SupabaseService.store.set(user.id, forKey: "cx.sbUserId")
+        SupabaseService.store.set(user.name, forKey: "cx.sbUserName")
         return user.id
     }
 
     // MARK: - Cloud profile (per-account game state)
 
     /// Result of a profile load — distinguishes "no row yet" (a genuinely new
-    /// account) from "the request failed" (network/auth), so a transient blip is
-    /// never mistaken for a fresh account and used to wipe progress.
-    enum ProfileLoad { case found(Data), empty, failed }
-
-    func loadProfile() async -> ProfileLoad {
-        guard isConfigured, let uid = await currentUserId(),
-              let (data, _) = try? await send(method: "GET",
-                  path: "rest/v1/profiles?user_id=eq.\(uid)&select=state", player: true),
-              let rows = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]]
-        else { return .failed }
-        guard let state = rows.first?["state"],
-              let blob = try? JSONSerialization.data(withJSONObject: state) else { return .empty }
-        return .found(blob)
+    /// account) from "the request failed" (network/auth/5xx/unreadable reply), so
+    /// a transient blip is never mistaken for a fresh account and used to wipe
+    /// progress. `failed` carries a PII-free reason (network | timeout |
+    /// http_<code> | not_signed_in | decode | no_user).
+    ///
+    /// `version` (PROFILE_SYNC.md) is the row's `profiles.version`, or nil when
+    /// the column doesn't exist yet (old server). `rowExists` tells an empty
+    /// row (state null) from no row at all.
+    enum ProfileLoad {
+        case found(Data, version: Int64?)
+        case empty(rowExists: Bool, version: Int64?)
+        case failed(reason: String)
     }
 
-    /// Upsert this account's game state (the `stateJSON` is the encoded profile).
-    func saveProfile(_ stateJSON: Data) async {
-        guard isConfigured, let uid = await currentUserId(),
-              let state = try? JSONSerialization.jsonObject(with: stateJSON) else { return }
+    /// Load the profile row of `userId` (the account the caller is binding).
+    /// `select=*`: the `version` column doesn't exist before the migration.
+    func loadProfile(userId uid: String) async -> ProfileLoad {
+        guard isConfigured else { return .failed(reason: "not_configured") }
+        let data: Data
+        do {
+            (data, _) = try await send(method: "GET",
+                path: "rest/v1/profiles?user_id=eq.\(uid)&select=*", player: true)
+        } catch {
+            return .failed(reason: Telemetry.reason(error))
+        }
+        guard let rows = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
+            return .failed(reason: "decode")
+        }
+        let version = rows.first.flatMap { ProfileSyncRecord.int64($0["version"]) }
+        // No row, or a row whose state is null → genuinely no profile yet.
+        guard let first = rows.first, let state = first["state"], !(state is NSNull) else {
+            return .empty(rowExists: !rows.isEmpty, version: version)
+        }
+        // Anything else is a real (possibly unreadable) profile: hand it over as
+        // found, so an undecodable one is never treated as empty and overwritten.
+        let blob = (try? JSONSerialization.data(withJSONObject: state, options: .fragmentsAllowed)) ?? Data()
+        return .found(blob, version: version)
+    }
+
+    /// `save_profile(p_state, p_expected_version)` (PROFILE_SYNC.md): the
+    /// compare-and-swap save. `expectedUserId` = the account the state belongs
+    /// to: if a different account is signed in by now, nothing is written.
+    func saveProfileVersioned(_ state: [String: Any], expectedVersion: Int64,
+                              expectedUserId: String) async -> ProfileSaveResponse {
+        guard isConfigured else { return .failed(reason: "not_configured") }
+        guard let uid = await currentUserId(), uid == expectedUserId else {
+            Telemetry.nonFatal("profile_save_failed", ["reason": "account_changed"])
+            return .failed(reason: "account_changed")
+        }
+        let args: [String: Any] = ["p_state": state, "p_expected_version": NSNumber(value: expectedVersion)]
+        guard let body = try? JSONSerialization.data(withJSONObject: args) else {
+            Telemetry.nonFatal("profile_save_failed", ["reason": "encode"])
+            return .failed(reason: "encode")
+        }
+        let resp: ProfileSaveResponse
+        do {
+            let (data, http) = try await send(method: "POST", path: "rest/v1/rpc/save_profile", body: body, player: true)
+            resp = ProfileSaveResponse.parse(status: http.statusCode, body: data)
+        } catch SBError.http(let code, let msg) {
+            resp = ProfileSaveResponse.parse(status: code, body: Data(msg.utf8))
+        } catch {
+            resp = .failed(reason: Telemetry.reason(error))
+        }
+        if case .failed(let reason) = resp { Telemetry.nonFatal("profile_save_failed", ["reason": reason]) }
+        return resp
+    }
+
+    /// `profile_merge_candidates(p_limit)` (migration 8): the account's recent
+    /// server versions, newest first, for a device's first sync (PROFILE_SYNC.md §5).
+    /// 404 / PGRST202 / 42P01 (migration not applied) → `.unavailable`.
+    func profileMergeCandidates(limit: Int = 10) async -> ProfileHistoryResponse {
+        guard isConfigured, isSignedIn else { return .failed }
+        guard let body = try? JSONSerialization.data(withJSONObject: ["p_limit": limit]) else { return .failed }
+        do {
+            let (data, http) = try await send(method: "POST", path: "rest/v1/rpc/profile_merge_candidates",
+                                              body: body, player: true)
+            return ProfileHistoryResponse.parse(status: http.statusCode, body: data)
+        } catch SBError.http(let code, let msg) {
+            return ProfileHistoryResponse.parse(status: code, body: Data(msg.utf8))
+        } catch {
+            return .failed
+        }
+    }
+
+    /// Upload a pre-merge recovery copy to `profile_recovery` (migration 8, insert
+    /// own rows only). Best effort: when the table is missing (404 / 42P01) or the
+    /// call fails, the copy stays on the device only. Returns true when stored.
+    @discardableResult
+    func uploadProfileRecovery(reason: String, local: [String: Any], server: [String: Any]?,
+                               shortfall: [String: [String: Any]], expectedUserId: String) async -> Bool {
+        guard isConfigured, let uid = await currentUserId(), uid == expectedUserId else { return false }
+        var row: [String: Any] = ["reason": reason, "client": String(Self.clientVersion.prefix(64)),
+                                  "local_state": local, "shortfall": shortfall]
+        if let server { row["server_state"] = server }
+        guard let body = try? JSONSerialization.data(withJSONObject: row) else { return false }
+        do {
+            _ = try await send(method: "POST", path: "rest/v1/profile_recovery", body: body, player: true,
+                               extraHeaders: ["Prefer": "return=minimal"])
+            return true
+        } catch {
+            Telemetry.nonFatal("profile_recovery_upload_failed", ["reason": Telemetry.reason(error)])
+            return false
+        }
+    }
+
+    /// The legacy upsert of this account's game state (old server: no
+    /// `save_profile` RPC). `expectedUserId` = the account the state belongs to:
+    /// if a different account is signed in by now, nothing is written. Returns
+    /// true on success.
+    @discardableResult
+    func saveProfile(_ state: [String: Any], expectedUserId: String) async -> Bool {
+        guard isConfigured else { return false }
+        guard let uid = await currentUserId(), uid == expectedUserId else {
+            Telemetry.nonFatal("profile_save_failed", ["reason": "account_changed"])
+            return false
+        }
         let iso = ISO8601DateFormatter().string(from: Date())
         let row: [[String: Any]] = [["user_id": uid, "state": state, "updated_at": iso]]
-        guard let body = try? JSONSerialization.data(withJSONObject: row) else { return }
-        _ = try? await send(method: "POST", path: "rest/v1/profiles", body: body, player: true,
-                            extraHeaders: ["Prefer": "resolution=merge-duplicates,return=minimal"])
+        guard let body = try? JSONSerialization.data(withJSONObject: row) else {
+            Telemetry.nonFatal("profile_save_failed", ["reason": "encode"])
+            return false
+        }
+        do {
+            _ = try await send(method: "POST", path: "rest/v1/profiles", body: body, player: true,
+                               extraHeaders: ["Prefer": "resolution=merge-duplicates,return=minimal"])
+            return true
+        } catch {
+            Telemetry.nonFatal("profile_save_failed", ["reason": Telemetry.reason(error)])
+            return false
+        }
     }
 
     private static func parseFragment(_ fragment: String) -> [String: String] {
@@ -270,7 +382,7 @@ final class SupabaseService: ObservableObject {
         case notConfigured, notSignedIn, http(Int, String), badJSON, badRequest(String)
         var errorDescription: String? {
             switch self {
-            case .notConfigured: return "Add your Supabase URL and anon key in SupabaseConfig.swift first."
+            case .notConfigured: return "No backend in this build. Set up staging in Config/Staging.local.xcconfig (see the .example file), then rebuild."
             case .notSignedIn:   return "Your admin session expired — sign in again under Cloud sync, then retry."
             case .http(let c, let m): return "Server error \(c): \(m)"
             case .badJSON:       return "Unexpected response from server."
@@ -297,42 +409,125 @@ final class SupabaseService: ObservableObject {
             let old = try? JSONSerialization.data(withJSONObject: [
                 "p_token": token, "p_timezone": TimeZone.current.identifier,
             ])
-            _ = try? await send(method: "POST", path: "rest/v1/rpc/register_device", body: old)
+            do {
+                _ = try await send(method: "POST", path: "rest/v1/rpc/register_device", body: old)
+            } catch let fallbackError {
+                Telemetry.nonFatal("push_register_failed", [
+                    "reason": Telemetry.reason(fallbackError), "first_reason": Telemetry.reason(error)])
+            }
         }
     }
 
     // MARK: - Content sync (every install, on launch)
-    /// Pulls published content through `get_cases`, which returns every case with
-    /// the answer key STRIPPED OUT (the raw tables are no longer readable). Each
-    /// case carries a `remote` ref so the attempt can be graded server-side.
+    /// Pulls published content with the answer key STRIPPED OUT (the raw tables
+    /// are no longer readable). Each case carries a `remote` ref so the attempt
+    /// can be graded server-side.
+    ///
+    /// Incremental (contract §4): `get_cases_delta` returns only rows changed
+    /// since the last sync plus every published id (to drop deleted ones). The
+    /// raw rows + cursor are cached on disk next to the content cache, and the
+    /// cursor only advances after the delta was applied. If the RPC isn't
+    /// deployed yet, falls back to the full `get_cases`. On any failure the
+    /// existing (offline) content is left untouched.
     func syncContent(into store: ContentStore) async {
         guard isConfigured else { return }
-        guard let (data, _) = try? await send(method: "POST",
-                path: "rest/v1/rpc/get_cases", body: Data("{}".utf8)),
-              let rows = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return }
+        var cache = ContentRowCache.load(from: Self.contentRowsURL)
+        // Rows without a cursor (or a cursor without rows) can't be trusted →
+        // start from scratch.
+        if cache.cursor == nil || cache.rows.isEmpty { cache = .empty }
+        switch await fetchContentDelta(since: cache.cursor) {
+        case .missingRPC:
+            await syncContentFull(into: store)
+        case .failed(let reason):
+            Telemetry.nonFatal("content_sync_failed", ["reason": reason, "mode": "delta"])
+        case .ok(var reply):
+            var merged = ContentDelta.merge(cached: cache.rows, reply: reply)
+            if !merged.missing.isEmpty, cache.cursor != nil {
+                // The cache lost rows the server still publishes → refetch all.
+                guard case .ok(let full) = await fetchContentDelta(since: nil) else {
+                    Telemetry.nonFatal("content_sync_failed", ["reason": "refetch", "mode": "delta"])
+                    return
+                }
+                reply = full
+                merged = ContentDelta.merge(cached: [], reply: full)
+            }
+            if cache.cursor == nil || !ContentDelta.isUnchanged(cached: cache.rows, merged: merged.rows) {
+                applyContentRows(merged.rows, into: store)
+            }
+            do {
+                try ContentRowCache(cursor: reply.serverTime, rows: merged.rows).save(to: Self.contentRowsURL)
+            } catch {
+                Telemetry.nonFatal("content_sync_failed", ["reason": "cache_write", "mode": "delta"])
+            }
+        }
+    }
 
+    private enum DeltaFetch { case ok(ContentDeltaReply), missingRPC, failed(String) }
+
+    private func fetchContentDelta(since: String?) async -> DeltaFetch {
+        let args: [String: Any] = ["p_since": since ?? NSNull()]
+        guard let body = try? JSONSerialization.data(withJSONObject: args) else { return .failed("encode") }
+        do {
+            let (data, _) = try await send(method: "POST", path: "rest/v1/rpc/get_cases_delta", body: body)
+            guard let reply = ContentDelta.parse(data) else { return .failed("decode") }
+            return .ok(reply)
+        } catch SBError.http(let code, let msg) where ContentDelta.isMissingRPC(status: code, body: msg) {
+            return .missingRPC
+        } catch {
+            return .failed(Telemetry.reason(error))
+        }
+    }
+
+    /// The original full sync through `get_cases` (fallback for an old server).
+    private func syncContentFull(into store: ContentStore) async {
+        let data: Data
+        do {
+            (data, _) = try await send(method: "POST", path: "rest/v1/rpc/get_cases", body: Data("{}".utf8))
+        } catch {
+            Telemetry.nonFatal("content_sync_failed", ["reason": Telemetry.reason(error), "mode": "full"])
+            return
+        }
+        guard let rows = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
+            Telemetry.nonFatal("content_sync_failed", ["reason": "decode", "mode": "full"])
+            return
+        }
+        let parsed: [ContentRow] = rows.compactMap { row in
+            guard let id = row["id"] as? String, let kind = row["kind"] as? String,
+                  let payload = row["payload"],
+                  let pdata = try? JSONSerialization.data(withJSONObject: payload, options: .fragmentsAllowed)
+            else { return nil }
+            return ContentRow(id: id, kind: kind, payload: pdata)
+        }
+        // Authoritative: mirror exactly what the server returned (we only reach
+        // here on a successful fetch, so an empty server clears local content).
+        applyContentRows(parsed, into: store)
+    }
+
+    /// Decode raw rows into cases and make the store mirror them.
+    private func applyContentRows(_ rows: [ContentRow], into store: ContentStore) {
         var clinical: [ClinicalCase] = [], daily: [DailyCase] = []
         for row in rows {
-            guard let id = row["id"] as? String,
-                  let kind = row["kind"] as? String, let payload = row["payload"],
-                  let pdata = try? JSONSerialization.data(withJSONObject: payload) else { continue }
-            let ref = RemoteRef(source: "content", id: id)
-            switch kind {
+            let ref = RemoteRef(source: "content", id: row.id)
+            switch row.kind {
             case "clinical":
-                if var c = try? JSONDecoder().decode(CaseDTO.self, from: pdata).toModel("server", requireKey: false) {
+                if var c = try? JSONDecoder().decode(CaseDTO.self, from: row.payload).toModel("server", requireKey: false) {
                     c.remote = ref; clinical.append(c)
                 }
             case "daily":
-                if var d = try? JSONDecoder().decode(DailyDTO.self, from: pdata).toModel("server", requireKey: false) {
+                if var d = try? JSONDecoder().decode(DailyDTO.self, from: row.payload).toModel("server", requireKey: false) {
                     d.clinicalCase.remote = ref; daily.append(d)
                 }
             default: break
             }
         }
-        // Authoritative: mirror exactly what the server returned (we only reach
-        // here on a successful fetch, so an empty server clears local content).
         store.setServerContent(clinical: clinical, daily: daily)
     }
+
+    /// Raw content rows + delta cursor (beside ContentStore's cortex_content.json).
+    private static let contentRowsURL: URL = {
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        return docs.appendingPathComponent("cortex_content_rows.json")
+    }()
 
     // MARK: - MCQs (every install, on launch)
     /// Pulls every published MCQ (with answer + explanation, for instant
@@ -473,42 +668,90 @@ final class SupabaseService: ObservableObject {
         adminToken = token
         refreshToken = obj["refresh_token"] as? String
         adminEmail = email
-        UserDefaults.standard.set(email, forKey: "cx.sbEmail")
+        SupabaseService.store.set(email, forKey: "cx.sbEmail")
     }
 
     func signOut() {
         adminToken = nil; refreshToken = nil; adminEmail = nil
-        UserDefaults.standard.removeObject(forKey: "cx.sbEmail")
+        SupabaseService.store.removeObject(forKey: "cx.sbEmail")
     }
 
-    /// Exchange the refresh token for a fresh access token. Returns false if
-    /// there's no refresh token or it's no longer valid.
-    private func refreshSession() async -> Bool {
-        guard isConfigured, let rt = refreshToken,
-              let body = try? JSONSerialization.data(withJSONObject: ["refresh_token": rt]),
-              let (data, _) = try? await send(method: "POST",
-                  path: "auth/v1/token?grant_type=refresh_token", body: body),
-              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let token = obj["access_token"] as? String
-        else { return false }
-        adminToken = token
-        refreshToken = (obj["refresh_token"] as? String) ?? refreshToken
-        return true
+    // MARK: Session refresh (API_CONTRACT.md, "Auth session refresh")
+    //
+    // Single-flight: concurrent 401s await ONE refresh. The session is cleared
+    // only when auth/v1/token definitively rejects the refresh token (400/401/
+    // 403); offline, timeouts, 5xx and 429 keep the tokens
+    // (Shared/Logic/AuthRefreshPolicy).
+    private var adminRefreshTask: Task<AuthRefreshOutcome, Never>?
+    private var playerRefreshTask: Task<AuthRefreshOutcome, Never>?
+
+    /// Exchange the admin refresh token for a fresh access token.
+    private func refreshSession() async -> AuthRefreshOutcome {
+        if let running = adminRefreshTask { return await running.value }
+        let task = Task { await self.performRefresh(admin: true) }
+        adminRefreshTask = task
+        let outcome = await task.value
+        adminRefreshTask = nil
+        return outcome
     }
 
-    /// Exchange the player's refresh token for a fresh access token (player access
-    /// tokens expire ~hourly). Returns false if there's no valid refresh token.
-    private func refreshPlayerSession() async -> Bool {
-        guard isConfigured, let rt = Keychain.get(K.userRefresh),
-              let body = try? JSONSerialization.data(withJSONObject: ["refresh_token": rt]),
-              let (data, _) = try? await send(method: "POST",
-                  path: "auth/v1/token?grant_type=refresh_token", body: body),
-              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let token = obj["access_token"] as? String
-        else { return false }
-        userToken = token
-        if let newRT = obj["refresh_token"] as? String { Keychain.set(newRT, for: K.userRefresh) }
-        return true
+    /// Exchange the player's refresh token for a fresh access token (player
+    /// access tokens expire ~hourly).
+    private func refreshPlayerSession() async -> AuthRefreshOutcome {
+        if let running = playerRefreshTask { return await running.value }
+        let task = Task { await self.performRefresh(admin: false) }
+        playerRefreshTask = task
+        let outcome = await task.value
+        playerRefreshTask = nil
+        return outcome
+    }
+
+    private func performRefresh(admin: Bool) async -> AuthRefreshOutcome {
+        guard isConfigured, let url = URL(string: "\(SupabaseConfig.url)/auth/v1/token?grant_type=refresh_token")
+        else { return .transient }
+        guard let rt = admin ? refreshToken : Keychain.get(K.userRefresh) else {
+            let stored: Bool? = admin ? false : Keychain.exists(K.userRefresh)
+            Telemetry.nonFatal("auth_refresh_failed", ["reason": "no_refresh_token", "admin": admin,
+                                                       "keychain": stored.map { $0 ? "present" : "absent" } ?? "unreadable"])
+            return AuthRefreshPolicy.missingRefreshToken(stored: stored)
+        }
+        let tokenAtStart = admin ? adminToken : userToken
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 20
+        req.setValue(SupabaseConfig.anonKey, forHTTPHeaderField: "apikey")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: ["refresh_token": rt])
+        var status: Int?
+        var obj: [String: Any]?
+        do {
+            let (data, resp) = try await Self.http.data(for: req)
+            status = (resp as? HTTPURLResponse)?.statusCode
+            obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        } catch {
+            status = nil
+        }
+        let token = obj?["access_token"] as? String
+        let outcome = AuthRefreshPolicy.classify(status: status, hasAccessToken: token != nil)
+        // Signed out / switched account while this ran: never resurrect or clear
+        // a session this refresh didn't start from.
+        guard (admin ? adminToken : userToken) == tokenAtStart else { return .transient }
+        switch outcome {
+        case .refreshed:
+            if admin {
+                adminToken = token
+                refreshToken = (obj?["refresh_token"] as? String) ?? refreshToken
+            } else {
+                userToken = token
+                if let newRT = obj?["refresh_token"] as? String { Keychain.set(newRT, for: K.userRefresh) }
+            }
+        case .rejected:
+            Telemetry.nonFatal("auth_refresh_failed", ["reason": "rejected", "status": status ?? 0, "admin": admin])
+        case .transient:
+            Telemetry.nonFatal("auth_refresh_failed",
+                               ["reason": status.map { "http_\($0)" } ?? "network", "admin": admin])
+        }
+        return outcome
     }
 
     // MARK: - Admin publishing
@@ -856,9 +1099,18 @@ final class SupabaseService: ObservableObject {
         }
         #endif
         guard isConfigured, isSignedIn else { credits = nil; return }
-        guard let (data, _) = try? await send(method: "POST", path: "rest/v1/rpc/get_my_credits",
-                                             body: Data("{}".utf8), player: true),
-              let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
+        let data: Data
+        do {
+            (data, _) = try await send(method: "POST", path: "rest/v1/rpc/get_my_credits",
+                                       body: Data("{}".utf8), player: true)
+        } catch {
+            Telemetry.nonFatal("credits_load_failed", ["reason": Telemetry.reason(error)])
+            return
+        }
+        guard let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            Telemetry.nonFatal("credits_load_failed", ["reason": "decode"])
+            return
+        }
         func num(_ k: String) -> Double { (o[k] as? Double) ?? Double(o[k] as? Int ?? 0) }
         var end: Date?
         if let s = o["free_period_end"] as? String {
@@ -987,25 +1239,50 @@ final class SupabaseService: ObservableObject {
     /// POST a security-definer RPC; detect the server-side Pro gate.
     private func simRPC(_ name: String, _ args: [String: Any]) async
         -> (data: Data?, proRequired: Bool, error: String?) {
-        guard isConfigured, isSignedIn else { return (nil, false, "Please sign in to use Simulator Cases.") }
+        let r = await simRPCRaw(name, args)
+        return (r.data, r.proRequired, r.error)
+    }
+
+    /// One simulator RPC call, with the HTTP status (0 = no response) and body
+    /// kept for retry decisions.
+    private struct SimRPCResult {
+        var data: Data?
+        var proRequired = false
+        var error: String?
+        var status = 0
+        var body = ""
+        var isNetwork = false
+    }
+
+    private func simRPCRaw(_ name: String, _ args: [String: Any]) async -> SimRPCResult {
+        var r = SimRPCResult()
+        guard isConfigured, isSignedIn else { r.error = "Please sign in to use Simulator Cases."; return r }
         let body = (try? JSONSerialization.data(withJSONObject: args)) ?? Data("{}".utf8)
         do {
-            let (data, _) = try await send(method: "POST", path: "rest/v1/rpc/\(name)", body: body, player: true)
-            return (data, false, nil)
-        } catch let SBError.http(_, msg) {
+            let (data, http) = try await send(method: "POST", path: "rest/v1/rpc/\(name)", body: body, player: true)
+            r.data = data; r.status = http.statusCode
+        } catch let SBError.http(code, msg) {
+            r.status = code; r.body = msg
             if msg.contains("insufficient_credits") {
                 noteInsufficientCredits()
-                return (nil, false, "insufficient_credits")
+                r.error = "insufficient_credits"
+            } else if msg.contains("pro_required") || msg.contains("free_case_used") {
+                // `free_case_used` = the server-side one-free-case limit (a non-Pro user
+                // already completed the free case). Surface it as the Pro gate so the UI
+                // shows the paywall, matching the client-side lock.
+                r.proRequired = true
+            } else if msg.contains("not_your_encounter") || msg.contains("case_not_found") {
+                r.error = "This encounter is no longer available."
+            } else {
+                r.error = "The simulator server had a problem. Please try again."
             }
-            // `free_case_used` = the server-side one-free-case limit (a non-Pro user
-            // already completed the free case). Surface it as the Pro gate so the UI
-            // shows the paywall, matching the client-side lock.
-            if msg.contains("pro_required") || msg.contains("free_case_used") { return (nil, true, nil) }
-            if msg.contains("not_your_encounter") || msg.contains("case_not_found") {
-                return (nil, false, "This encounter is no longer available.")
-            }
-            return (nil, false, "The simulator server had a problem. Please try again.")
-        } catch { return (nil, false, "Couldn't reach the server. Check your connection.") }
+        } catch SBError.notSignedIn {
+            r.error = "Please sign in to use Simulator Cases."
+        } catch {
+            r.isNetwork = true
+            r.error = "Couldn't reach the server. Check your connection."
+        }
+        return r
     }
 
     /// Streaming voice turn: POST recorded audio to `simulator-voice` and invoke
@@ -1014,8 +1291,13 @@ final class SupabaseService: ObservableObject {
     /// Stream a patient voice turn. Supply EITHER recorded `audioBase64` (server does
     /// STT) OR pre-transcribed `text` (client already did streaming STT → skips server
     /// STT, the lowest-latency path).
+    ///
+    /// `requestId` (contract §2) is reused by the caller for a retry or the batch
+    /// fallback of the same question. A non-2xx reply throws `SBError.http(status,
+    /// body)` with the server's JSON error body. Timeouts (contract §6): 30 s to
+    /// the first byte, then 60 s idle — both surface as `URLError(.timedOut)`.
     func simVoiceStream(encounterId: String, caseId: String, audioBase64: String = "", mime: String = "audio/mp4",
-                        text: String? = nil, sttSeconds: Double = 0,
+                        text: String? = nil, sttSeconds: Double = 0, requestId: String? = nil,
                         onFrame: @escaping ([String: Any]) -> Void) async throws {
         guard isConfigured, isSignedIn,
               let url = URL(string: "\(SupabaseConfig.url)/functions/v1/simulator-voice") else {
@@ -1023,10 +1305,13 @@ final class SupabaseService: ObservableObject {
         }
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
+        req.timeoutInterval = SimTimeouts.voiceIdle
         req.setValue(SupabaseConfig.anonKey, forHTTPHeaderField: "apikey")
         req.setValue("Bearer \(userToken ?? SupabaseConfig.anonKey)", forHTTPHeaderField: "Authorization")
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue(Self.clientVersion, forHTTPHeaderField: "X-Client-Version")
         var body: [String: Any] = ["encounter_id": encounterId, "case_id": caseId]
+        if let requestId { body["request_id"] = requestId }
         if let text, !text.isEmpty {
             body["text"] = text
             // Seconds of mic audio streamed to realtime STT for this turn (metered).
@@ -1034,28 +1319,65 @@ final class SupabaseService: ObservableObject {
         }
         else { body["audio_base64"] = audioBase64; body["mime"] = mime }
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let (bytes, resp) = try await URLSession.shared.bytes(for: req)
-        if (resp as? HTTPURLResponse)?.statusCode == 402 {
-            noteInsufficientCredits()
-            throw SBError.http(402, "insufficient_credits")
+        let request = req
+
+        let flags = StreamFlags()
+        let work = Task { @MainActor () throws -> Void in
+            let (bytes, resp) = try await Self.http.bytes(for: request)
+            let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            guard (200...299).contains(status) else {
+                // Read the (small) JSON error body so the caller can act on it.
+                var errBody = Data()
+                for try await b in bytes {
+                    flags.gotFirstByte = true
+                    errBody.append(b)
+                    if errBody.count > 64_000 { break }
+                }
+                let text = String(data: errBody, encoding: .utf8) ?? ""
+                if status == 402 || text.contains("insufficient_credits") {
+                    self.noteInsufficientCredits()
+                    throw SBError.http(402, text.isEmpty ? "insufficient_credits" : text)
+                }
+                throw SBError.http(status, text.isEmpty ? "voice stream failed" : text)
+            }
+            var line = Data()
+            func emit(_ raw: Data) {
+                guard let t = String(data: raw, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                      !t.isEmpty, let d = t.data(using: .utf8),
+                      let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return }
+                onFrame(obj)
+            }
+            for try await b in bytes {
+                flags.gotFirstByte = true
+                if b == 0x0A { emit(line); line.removeAll(keepingCapacity: true) } else { line.append(b) }
+            }
+            if !line.isEmpty { emit(line) }
         }
-        guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
-            throw SBError.http((resp as? HTTPURLResponse)?.statusCode ?? 0, "voice stream failed")
+        // 30 s to the first byte (the URLRequest's own timeout is the 60 s idle gap).
+        let watchdog = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: UInt64(SimTimeouts.voiceFirstByte * 1_000_000_000))
+            if !Task.isCancelled, !flags.gotFirstByte { flags.firstByteTimedOut = true; work.cancel() }
         }
-        for try await line in bytes.lines {
-            let t = line.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !t.isEmpty, let d = t.data(using: .utf8),
-                  let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { continue }
-            onFrame(obj)
+        defer { watchdog.cancel() }
+        do {
+            try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
+        } catch {
+            if flags.firstByteTimedOut { throw URLError(.timedOut) }
+            throw error
         }
     }
 
+    /// Mutable flags shared by the voice stream and its first-byte watchdog.
+    private final class StreamFlags { var gotFirstByte = false; var firstByteTimedOut = false }
+
     /// POST an Edge Function (JWT-authenticated); returns the decoded JSON object.
-    private func simFunction(_ name: String, _ args: [String: Any]) async -> (obj: [String: Any]?, error: String?) {
+    private func simFunction(_ name: String, _ args: [String: Any],
+                             timeout: TimeInterval = SimTimeouts.turn) async -> (obj: [String: Any]?, error: String?) {
         guard isConfigured, isSignedIn else { return (nil, "Please sign in.") }
         let body = (try? JSONSerialization.data(withJSONObject: args)) ?? Data("{}".utf8)
         do {
-            let (data, _) = try await send(method: "POST", path: "functions/v1/\(name)", body: body, player: true)
+            let (data, _) = try await send(method: "POST", path: "functions/v1/\(name)", body: body, player: true,
+                                           timeout: timeout)
             return (try? JSONSerialization.jsonObject(with: data) as? [String: Any], nil)
         } catch let SBError.http(code, msg) {
             if Self.isInsufficientCredits(code, msg) {
@@ -1086,15 +1408,37 @@ final class SupabaseService: ObservableObject {
         return (nil, false, r.error ?? "Couldn't load simulator cases.")
     }
 
-    /// Start (or resume) an encounter. Returns the encounter id + safe intro metadata.
-    func simStart(caseId: String) async -> (encounterId: String?, intro: [String: Any]?, proRequired: Bool, error: String?) {
-        let r = await simRPC("sim_start_encounter", ["p_case": caseId])
-        if r.proRequired { return (nil, nil, true, nil) }
-        if let data = r.data, let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-           let id = o["encounter_id"] as? String {
-            return (id, o["intro"] as? [String: Any], false, nil)
+    /// Start an encounter. Returns the encounter id + safe intro metadata.
+    ///
+    /// `requestId` (API_CONTRACT.md, final pass): one UUID per Start tap. The
+    /// server returns the SAME encounter for the same id, so the automatic
+    /// retry of a timed-out / dropped start reuses it. An old server answers
+    /// the two-argument call with 404 PGRST202 → called again with only `p_case`
+    /// (and then never auto-retried).
+    func simStart(caseId: String, requestId: String) async
+        -> (encounterId: String?, intro: [String: Any]?, proRequired: Bool, error: String?) {
+        var policy = SimStartRetryState()
+        var rid: String? = requestId
+        while true {
+            let r = await simRPCRaw("sim_start_encounter", SimStartRetryState.args(caseId: caseId, requestId: rid))
+            if r.proRequired { return (nil, nil, true, nil) }
+            if let data = r.data {
+                if let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                   let id = o["encounter_id"] as? String {
+                    return (id, o["intro"] as? [String: Any], false, nil)
+                }
+                return (nil, nil, false, "Couldn't start the encounter.")
+            }
+            if r.error == "insufficient_credits" { return (nil, nil, false, r.error) }
+            switch policy.next(status: r.status, body: r.body, isNetwork: r.isNetwork) {
+            case .retrySameId(let delay):
+                try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            case .retryWithoutRequestId:
+                rid = nil
+            case .fail:
+                return (nil, nil, false, r.error ?? "Couldn't start the encounter.")
+            }
         }
-        return (nil, nil, false, r.error ?? "Couldn't start the encounter.")
     }
 
     /// Generate a small, illustrative image for an imaging result (X-ray/CT/etc.).
@@ -1108,7 +1452,8 @@ final class SupabaseService: ObservableObject {
         if let prompt, !prompt.isEmpty { body["prompt"] = prompt }
         if let caseId { body["case_id"] = caseId }            // free case → not charged
         if let encounterId { body["encounter_id"] = encounterId }
-        let (obj, _) = await simFunction("simulator-image", body)
+        // Image generation keeps the previous 60 s (not a simulator turn).
+        let (obj, _) = await simFunction("simulator-image", body, timeout: 60)
         if let b64 = obj?["image_base64"] as? String {
             Task { await refreshCredits() }   // it was charged
             return Data(base64Encoded: b64)
@@ -1118,18 +1463,74 @@ final class SupabaseService: ObservableObject {
 
     /// One turn of the multi-agent Simulation Engine (Orchestrator). `input` is
     /// `["text": "..."]`, `["action": [...]]`, or `["audio_base64":..., "mime":...]`.
-    /// Returns the Orchestrator's structured `response` object.
-    func simTurn(encounterId: String, caseId: String, input: [String: Any]) async
-        -> (response: [String: Any]?, proRequired: Bool, error: String?) {
-        let (obj, err) = await simFunction("simulator-turn",
-            ["encounter_id": encounterId, "case_id": caseId, "input": input])
-        if err == "pro_required" { return (nil, true, nil) }
-        if let total = (obj?["response"] as? [String: Any])?["credits"] as? [String: Any],
-           let t = (total["total"] as? Double) ?? (total["total"] as? Int).map(Double.init) {
-            applyCreditTotal(t)
+    /// Returns the Orchestrator's structured `response` object, or why it failed.
+    ///
+    /// `requestId` (contract §1): one UUID per user-initiated request, reused on
+    /// its retries. `debriefMode: "async"` only with `end` / `complete_debrief`.
+    func simTurn(encounterId: String, caseId: String, input: [String: Any],
+                 requestId: String? = nil, debriefMode: String? = nil,
+                 timeout: TimeInterval = SimTimeouts.turn) async -> SimTurnResult {
+        let t0 = Date()
+        var r = await simTurnRequest(encounterId: encounterId, caseId: caseId, input: input,
+                                     requestId: requestId, debriefMode: debriefMode, timeout: timeout)
+        r.latencyMs = Int(Date().timeIntervalSince(t0) * 1000)
+        return r
+    }
+
+    private func simTurnRequest(encounterId: String, caseId: String, input: [String: Any],
+                                requestId: String?, debriefMode: String?,
+                                timeout: TimeInterval) async -> SimTurnResult {
+        var r = SimTurnResult()
+        guard isConfigured, isSignedIn else {
+            r.error = "Please sign in to use Simulator Cases."; r.failure = .invalidResponse; return r
         }
-        if let resp = obj?["response"] as? [String: Any] { return (resp, false, nil) }
-        return (nil, false, err ?? "The simulation hit a problem. Please try again.")
+        var args: [String: Any] = ["encounter_id": encounterId, "case_id": caseId, "input": input]
+        if let requestId { args["request_id"] = requestId }
+        if let debriefMode { args["debrief_mode"] = debriefMode }
+        let body = (try? JSONSerialization.data(withJSONObject: args)) ?? Data("{}".utf8)
+        do {
+            let (data, http) = try await send(method: "POST", path: "functions/v1/simulator-turn",
+                                              body: body, player: true, timeout: timeout)
+            r.status = http.statusCode
+            let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+            guard let resp = obj?["response"] as? [String: Any] else {
+                let e = obj?["error"] as? String
+                if e == "pro_required" { r.proRequired = true; return r }
+                r.failure = .invalidResponse
+                r.error = e ?? "The simulation hit a problem. Please try again."
+                return r
+            }
+            r.replayed = obj?["replayed"] as? Bool ?? false
+            if let total = resp["credits"] as? [String: Any],
+               let t = (total["total"] as? Double) ?? (total["total"] as? Int).map(Double.init) {
+                applyCreditTotal(t)
+            }
+            r.response = resp
+        } catch SBError.http(let code, let msg) {
+            r.status = code
+            let se = SimServerError.classify(status: code, body: msg)
+            r.serverError = se
+            r.failure = SimFailureKind.classify(status: code, body: msg)
+            switch se {
+            case .insufficientCredits:
+                noteInsufficientCredits()
+                r.error = "insufficient_credits"
+            case .proRequired:
+                r.proRequired = true
+            default:
+                let legacy = (msg.data(using: .utf8)).flatMap {
+                    (try? JSONSerialization.jsonObject(with: $0) as? [String: Any])?["error"] as? String }
+                r.error = se.userMessage ?? legacy ?? "The simulator server had a problem. Please try again."
+            }
+        } catch SBError.notSignedIn {
+            r.status = 401; r.failure = .invalidResponse
+            r.error = "Please sign in to use Simulator Cases."
+        } catch {
+            r.status = 0
+            r.failure = Telemetry.reason(error) == "timeout" ? .timeout : .network
+            r.error = "Couldn't reach the server. Check your connection."
+        }
+        return r
     }
 
     // MARK: - HTTP core
@@ -1137,11 +1538,19 @@ final class SupabaseService: ObservableObject {
     private func send(method: String, path: String, body: Data? = nil,
                       admin: Bool = false, player: Bool = false,
                       extraHeaders: [String: String] = [:],
-                      retrying: Bool = false) async throws -> (Data, HTTPURLResponse) {
+                      retrying: Bool = false,
+                      timeout: TimeInterval? = nil) async throws -> (Data, HTTPURLResponse) {
         guard isConfigured, let url = URL(string: "\(SupabaseConfig.url)/\(path)") else { throw SBError.notConfigured }
         var req = URLRequest(url: url)
         req.httpMethod = method
         req.httpBody = body
+        // Explicit timeouts (contract §6): REST/RPC 20 s; Edge Functions pass
+        // their own (simulator-turn 45 s, debrief_status 15 s). Anything else
+        // keeps the previous 60 s.
+        req.timeoutInterval = timeout ?? Self.defaultTimeout(for: path)
+        if path.hasPrefix("functions/v1/") {
+            req.setValue(Self.clientVersion, forHTTPHeaderField: "X-Client-Version")
+        }
         req.setValue(SupabaseConfig.anonKey, forHTTPHeaderField: "apikey")
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         // Bearer: admin token for admin writes, the signed-in player's token when
@@ -1152,24 +1561,88 @@ final class SupabaseService: ObservableObject {
         req.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
         for (k, v) in extraHeaders { req.setValue(v, forHTTPHeaderField: k) }
 
-        let (data, resp) = try await URLSession.shared.data(for: req)
+        let usedToken = admin ? adminToken : (player ? userToken : nil)
+        let (data, resp) = try await Self.http.data(for: req)
         guard let http = resp as? HTTPURLResponse else { throw SBError.badJSON }
 
-        // Access token expired? Refresh once and retry; if that fails, force re-login.
+        // Access token expired? Refresh once (single-flight) and retry. Sign out
+        // ONLY when the auth server definitively rejects the refresh token;
+        // offline / 5xx / 429 keep the session and fail this call as a
+        // recoverable network error.
         if http.statusCode == 401, !retrying, (admin || player) {
-            let refreshed = admin ? await refreshSession() : await refreshPlayerSession()
-            if refreshed {
-                return try await send(method: method, path: path, body: body,
-                                      admin: admin, player: player, extraHeaders: extraHeaders, retrying: true)
+            guard usedToken != nil else { throw SBError.notSignedIn }   // nothing to refresh
+            let current = admin ? adminToken : userToken
+            let outcome: AuthRefreshOutcome
+            switch AuthRefreshPolicy.onUnauthorized(usedToken: usedToken, currentToken: current) {
+            case .retryWithCurrentToken: outcome = .refreshed           // another call already refreshed
+            case .refresh: outcome = admin ? await refreshSession() : await refreshPlayerSession()
+            case .sessionChanged: throw SBError.notSignedIn             // belongs to the previous account
             }
-            if admin { adminToken = nil; refreshToken = nil } else { userToken = nil }
-            throw SBError.notSignedIn
+            switch outcome {
+            case .refreshed:
+                return try await send(method: method, path: path, body: body,
+                                      admin: admin, player: player, extraHeaders: extraHeaders, retrying: true,
+                                      timeout: timeout)
+            case .rejected:
+                if admin { adminToken = nil; refreshToken = nil } else { userToken = nil }
+                throw SBError.notSignedIn
+            case .transient:
+                throw URLError(.networkConnectionLost)
+            }
         }
         guard (200...299).contains(http.statusCode) else {
             throw SBError.http(http.statusCode, String(data: data, encoding: .utf8) ?? "")
         }
         return (data, http)
     }
+
+    /// The session every Supabase call uses. Per-request `timeoutInterval`s set
+    /// the real limits (see `send`); this only caps them from above, so a
+    /// request's own (shorter) timeout always applies.
+    static let http: URLSession = {
+        let c = URLSessionConfiguration.default
+        c.timeoutIntervalForRequest = 150
+        c.timeoutIntervalForResource = 600
+        return URLSession(configuration: c)
+    }()
+
+    /// REST/RPC calls: 20 s (contract §6). Auth, Storage and Edge Functions
+    /// without an explicit timeout keep the previous 60 s.
+    static func defaultTimeout(for path: String) -> TimeInterval {
+        path.hasPrefix("rest/v1/") ? 20 : 60
+    }
+
+    /// `X-Client-Version` (contract §5), e.g. "ios/1.2.4(9)".
+    static let clientVersion = ClientVersion.header(platform: "ios", info: Bundle.main.infoDictionary)
+}
+
+/// Request timeouts for the simulator endpoints (contract §6).
+enum SimTimeouts {
+    static let turn: TimeInterval = 45
+    static let debriefStatus: TimeInterval = 15
+    /// `end` / `complete_debrief`: an OLD server (before the async debrief) still
+    /// generates the whole report inside this one request, which can run past
+    /// 45 s — cutting it off would fail a debrief that's about to arrive.
+    static let syncDebrief: TimeInterval = 120
+    static let voiceFirstByte: TimeInterval = 30
+    static let voiceIdle: TimeInterval = 60
+}
+
+/// One simulator-turn call: the response, or why it failed.
+struct SimTurnResult {
+    var response: [String: Any]?
+    var proRequired = false
+    /// Legacy / user-facing error text ("insufficient_credits" when out of credits).
+    var error: String?
+    /// The structured contract error (non-2xx replies only).
+    var serverError: SimServerError?
+    /// HTTP status (0 = no response at all).
+    var status = 0
+    /// nil on success.
+    var failure: SimFailureKind?
+    var latencyMs = 0
+    /// The server replayed a stored result for this request_id.
+    var replayed = false
 }
 
 // MARK: - Broadcasts (Admin ▸ Notifications, and the rate-us banner)

@@ -6,8 +6,25 @@ import Combine
 final class AppState: ObservableObject {
     /// True while loading this account's cloud profile right after sign-in.
     @Published private(set) var isSyncing = false
-    /// True once the signed-in account's profile has been bound this session.
-    private var accountBound = false
+    /// True once the signed-in account's profile has been loaded+applied (or a
+    /// fresh one created) this session. Only then may autosave write the cloud.
+    private var accountBound: Bool { bindState.isBound(SupabaseService.shared.userId) }
+    /// Single-flight, account-aware bind bookkeeping (Shared/Logic/ProfileBindMachine).
+    private var bindState = ProfileBindMachine()
+    /// The bind attempt in flight (single-flight), and the scheduled retry.
+    private var bindTask: Task<Void, Never>?
+    private var bindRetryTask: Task<Void, Never>?
+    /// Cross-device sync (PROFILE_SYNC.md, Shared/Logic/ProfileSync): the
+    /// version/base/pending bookkeeping of the bound account, persisted as
+    /// `cx.profileSync.<uid>`. Saves and pulls are single-flight (`saveTask`).
+    private var syncEngine: ProfileSyncEngine?
+    private var syncUid: String?
+    /// `_awards` of the live profile: once-only rewards this account was granted
+    /// (key → {d: GMT day, v: doc-shaped amounts}); nil = absent. PROFILE_SYNC.md §2.
+    private var awards: ProfileJSON? { didSet { Self.storeJSON(awards, K.awards, defaults) } }
+    /// `_sync` of the live profile (per-device save ids); nil = absent.
+    private var syncMeta: ProfileJSON? { didSet { Self.storeJSON(syncMeta, K.syncMeta, defaults) } }
+    private var saveTask: Task<Void, Never>?
     private var bag = Set<AnyCancellable>()
 
     /// Identity for the global leaderboard — the signed-in account when
@@ -191,7 +208,9 @@ final class AppState: ObservableObject {
     /// The player's current league tier.
     var league: League { League(rawValue: Swift.min(Swift.max(leagueTier, 0), League.allCases.count - 1)) ?? .bronze }
 
-    private let defaults = UserDefaults.standard
+    /// Account data store: `UserDefaults.standard` in production (keys unchanged);
+    /// a separate suite in staging / unconfigured builds (StorageNamespace).
+    private let defaults = StorageNamespace.defaults
     private enum K {
         static let xp = "cx.lifetimeXP", coins = "cx.coins", life = "cx.life", lifeDay = "cx.lifeDay"
         static let firstCasePaywall = "cx.firstCasePaywallShown"
@@ -217,10 +236,12 @@ final class AppState: ObservableObject {
         static let position = "cx.position", experience = "cx.experience"
         static let interests = "cx.specialties", goal = "cx.goal"
         static let dailyGoal = "cx.dailyGoalCases", invite = "cx.pendingInviteCode"
+        /// Profile sync v2 metadata (`_awards`, `_sync`) of the live profile.
+        static let awards = "cx.profileAwards", syncMeta = "cx.profileSyncMeta"
     }
 
     init() {
-        let d = UserDefaults.standard
+        let d = StorageNamespace.defaults
         onboarded = d.bool(forKey: "onboarded")
         firstCasePaywallShown = d.bool(forKey: K.firstCasePaywall)
         if let pid = d.string(forKey: K.playerId) {
@@ -291,6 +312,9 @@ final class AppState: ObservableObject {
         pendingInviteCode = d.string(forKey: K.invite)
         leagueTier = d.object(forKey: K.leagueTier) as? Int ?? 0          // start in Bronze
         lastLeagueResultWeek = d.object(forKey: K.leagueResultWeek) as? Int ?? Self.gmtWeek()
+        awards = d.data(forKey: K.awards).flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? ProfileJSON }
+        syncMeta = d.data(forKey: K.syncMeta).flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? ProfileJSON }
+        Self.migrateProfileOwner(d)
         refreshForNewDay()
 
         // Autosave: 2s after the last change, push the profile to the cloud (only
@@ -344,6 +368,25 @@ final class AppState: ObservableObject {
         var lastSimWeek = 0
         var solvedSimCaseIDs: [String] = []
         var inProgressSim: InProgressSim? = nil
+
+        init(freeSimCaseUsed: Bool = false, simCasesThisWeek: Int = 0, lastSimWeek: Int = 0,
+             solvedSimCaseIDs: [String] = [], inProgressSim: InProgressSim? = nil) {
+            self.freeSimCaseUsed = freeSimCaseUsed; self.simCasesThisWeek = simCasesThisWeek
+            self.lastSimWeek = lastSimWeek; self.solvedSimCaseIDs = solvedSimCaseIDs
+            self.inProgressSim = inProgressSim
+        }
+        // Tolerant decode: the Android app writes this block without
+        // `solvedSimCaseIDs` (87 live profiles, 2026-12-17). The synthesized
+        // decoder rejected the WHOLE profile for that, so a missing key now
+        // falls back to its default instead.
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            freeSimCaseUsed = (try? c.decodeIfPresent(Bool.self, forKey: .freeSimCaseUsed)) ?? false
+            simCasesThisWeek = (try? c.decodeIfPresent(Int.self, forKey: .simCasesThisWeek)) ?? 0
+            lastSimWeek = (try? c.decodeIfPresent(Int.self, forKey: .lastSimWeek)) ?? 0
+            solvedSimCaseIDs = (try? c.decodeIfPresent([String].self, forKey: .solvedSimCaseIDs)) ?? []
+            inProgressSim = (try? c.decodeIfPresent(InProgressSim.self, forKey: .inProgressSim)) ?? nil
+        }
     }
 
     func exportProfile() -> ProfileState {
@@ -405,6 +448,7 @@ final class AppState: ObservableObject {
     /// alone — the device has already been through onboarding.
     func resetProgress() {
         applyProfile(ProfileState())
+        awards = nil; syncMeta = nil                // sync metadata belongs to the account too
         displayName = Self.randomGuestName()   // a fresh account starts as a new guest
     }
 
@@ -434,56 +478,507 @@ final class AppState: ObservableObject {
     }
 
     /// Bind the signed-in account: load its cloud profile, or create a fresh one.
-    /// The very first account to sign in on a device claims the existing local
-    /// progress; later/other accounts start clean.
+    /// Local progress is merged into the account only when it is that account's
+    /// (PROFILE_SYNC.md §4.4); a guest's progress only ever goes into an EMPTY account.
+    ///
+    /// The account is only marked bound (which lets autosave write the cloud)
+    /// once its profile was loaded AND decoded AND applied, or a genuinely-empty
+    /// one was created. A failed or undecodable load leaves local progress
+    /// untouched, never writes, and retries with backoff (2 s, 5 s, 15 s, 30 s,
+    /// then every 60 s while signed in; sooner on app foreground).
     func bindAccount() async {
+        await bind(showsSyncing: true)
+    }
+
+    /// App came to the foreground: if a bind is waiting to retry, do it now.
+    /// Already bound → pick up progress another device saved meanwhile.
+    func retryBindIfNeeded() {
         guard SupabaseService.shared.isSignedIn else { return }
-        isSyncing = true
-        defer { isSyncing = false; accountBound = true }
-        switch await SupabaseService.shared.loadProfile() {
-        case .found(let data):
-            if let p = try? JSONDecoder().decode(ProfileState.self, from: data) {
-                applyProfile(p)                          // existing account → its own state
+        if accountBound, bindTask == nil { Task { await pullProfileIfNewer() }; return }
+        guard bindRetryTask != nil, bindTask == nil else { return }
+        bindRetryTask?.cancel(); bindRetryTask = nil
+        Task { await bind(showsSyncing: false) }
+    }
+
+    private func bind(showsSyncing: Bool) async {
+        guard SupabaseService.shared.isSignedIn else { return }
+        // Single-flight: let an attempt already running (maybe for a previous
+        // account) finish first, then decide afresh. The task clears `bindTask`
+        // itself before it completes, so this loop always makes progress.
+        while let running = bindTask { await running.value }
+        guard SupabaseService.shared.isSignedIn else { return }
+        // A background retry has nothing to do once the account is bound.
+        if !showsSyncing, accountBound { return }
+        bindRetryTask?.cancel(); bindRetryTask = nil
+        let task = Task { [weak self] in
+            await self?.performBind(showsSyncing: showsSyncing)
+            self?.bindTask = nil
+        }
+        bindTask = task
+        await task.value
+    }
+
+    private func performBind(showsSyncing: Bool) async {
+        let sb = SupabaseService.shared
+        if showsSyncing { isSyncing = true }
+        defer { if showsSyncing { isSyncing = false } }
+        guard let uid = await sb.currentUserId() else {
+            // Couldn't even resolve who is signed in (offline at cold launch).
+            if sb.isSignedIn {
+                let delay = bindState.noteFailureWithoutUser()
+                Telemetry.nonFatal("profile_load_failed", ["reason": "no_user", "attempt": bindState.failures])
+                scheduleBindRetry(after: delay, for: nil)
             }
+            return
+        }
+        guard bindState.begin(user: uid) else { return }
+        // Never load while a save for this device is still running (it would
+        // be applied over the bookkeeping this load is about to set).
+        while let running = saveTask { await running.value }
+        // First sync for this account on this device: remember the profile at
+        // sign-in (§5), so offline play before the first successful load is merged
+        // exactly (`merged_from_start`). Not for a profile this account already owns
+        // (an upgraded old build's): that one has no known start and takes the
+        // history path, as in the reference.
+        var startEngine = makeSyncEngine(uid)
+        if localOwnership(for: uid) != .owned, startEngine.noteSignIn(local: exportProfileJSON(base: nil)) {
+            saveSyncRecord(startEngine.record, uid)
+        }
+        let load = await sb.loadProfile(userId: uid)
+        var decoded: ProfileState?
+        var serverJSON: ProfileJSON?
+        var serverVersion: Int64?
+        var emptyRowExists = false
+        let kind: ProfileLoadKind
+        switch load {
+        case .found(let data, let version):
+            decoded = try? JSONDecoder().decode(ProfileState.self, from: data)
+            serverJSON = (try? JSONSerialization.jsonObject(with: data)) as? ProfileJSON
+            serverVersion = version
+            kind = .found(decodes: decoded != nil && serverJSON != nil)
+        case .empty(let rowExists, let version):
+            emptyRowExists = rowExists; serverVersion = version
+            kind = .empty
+        case .failed(let reason):
+            kind = .failed(reason: reason)
+        }
+        var bound = false
+        let decision = ProfileBindMachine.decide(load: kind, startedFor: uid,
+                                                 currentUser: sb.isSignedIn ? sb.userId : nil,
+                                                 deviceHadAccount: defaults.bool(forKey: "cx.hasBoundAccount"))
+        switch decision {
+        case .applyAndBind:
+            var engine = makeSyncEngine(uid)
+            let server = serverJSON ?? [:]
+            let apply: ProfileJSON
+            let saveNow: Bool
+            if engine.record.bootstrapped {
+                // This device has synced the account before: merge its unsynced progress
+                // (live state if it is this account's, else the pending save kept across a
+                // sign-out) — resolving lost replies by save id (§4.3).
+                let localForAccount = localProfileOwner == uid ? exportProfileJSON(base: engine.record.base) : nil
+                let m = engine.serverLoaded(state: server, version: serverVersion, localForAccount: localForAccount)
+                apply = m.apply; saveNow = m.saveNow
+                if saveNow { Telemetry.event("profile_merged", ["source": "bind"]) }
+            } else {
+                // First sync for this account on this device (§5).
+                let ownership = localOwnership(for: uid)
+                var history: [ProfileCandidate]?
+                if engine.bootstrapNeedsHistory(server: server, ownership: ownership) {
+                    let fetched = await sb.profileMergeCandidates()
+                    // Signed out / switched meanwhile: drop this attempt (no bind).
+                    guard sb.isSignedIn, sb.userId == uid else { break }
+                    switch fetched {
+                    case .candidates(let c): history = c
+                    case .unavailable: history = nil      // migration 8 not applied → no history
+                    case .failed: break                   // network: retry the bind (backoff) rather
+                    }                                     // than merge without a base
+                    if case .failed = fetched {
+                        Telemetry.nonFatal("profile_load_failed", ["reason": "history", "attempt": bindState.failures + 1])
+                        break
+                    }
+                }
+                let local = exportProfileJSON(base: nil)
+                let r = engine.bootstrap(server: server, version: serverVersion, local: local,
+                                         ownership: ownership, history: history)
+                apply = r.apply; saveNow = r.saveNow
+                if r.recoveryLocal != nil { keepRecoveryCopy(uid: uid, result: r) }
+                Telemetry.event("profile_bootstrap", [
+                    "outcome": r.outcome.rawValue,
+                    "recovery": r.recoveryLocal == nil ? "none" : (r.recoveryReason ?? r.outcome.rawValue),
+                    "shortfall": r.shortfall.keys.sorted().joined(separator: ","),
+                    "history": history.map { "\($0.count)" } ?? "none"])
+            }
+            if !applyProfileJSON(apply) {
+                // Can't happen for two decodable inputs; never lose the server state.
+                Telemetry.nonFatal("profile_merge_failed", ["stage": "bind"])
+                if let p = decoded { applyProfile(p) }
+            }
+            syncEngine = engine; syncUid = uid
+            saveSyncRecord(engine.record, uid)
+            localProfileOwner = uid
+            legacyProfileOwner = nil
             adoptAccountName()                           // still unnamed → use the account's own name
             defaults.set(true, forKey: "cx.hasBoundAccount")
-        case .empty:
-            // Genuinely no profile for this account.
-            if defaults.bool(forKey: "cx.hasBoundAccount") {
-                resetProgress()                          // a different account had this device → fresh
-            }                                            // else: first ever → claim current local progress
+            bound = true
+            if saveNow { Task { [weak self] in await self?.pushProfileNow() } }   // after the bind finishes
+        case .createFresh(let resetLocal):
+            // Genuinely no profile for this account. A different account had this device →
+            // start fresh; the first ever account (or this account's own progress) claims
+            // the current local progress.
+            if resetLocal, localOwnership(for: uid) != .owned { resetProgress() }
             adoptAccountName()                           // name the fresh profile before it's created
-            await pushProfileNow()                       // create the row
-            defaults.set(true, forKey: "cx.hasBoundAccount")
-        case .failed:
-            break   // transient failure — keep local state, don't reset or overwrite the cloud
+            var engine = makeSyncEngine(uid)
+            // An existing row without a `version` column = old server → legacy upsert.
+            engine.serverEmpty(rowVersion: serverVersion, legacyServer: emptyRowExists && serverVersion == nil)
+            syncEngine = engine; syncUid = uid
+            saveSyncRecord(engine.record, uid)
+            localProfileOwner = uid
+            legacyProfileOwner = nil
+            Telemetry.event("profile_bootstrap", ["outcome": ProfileBootstrapOutcome.localUploaded.rawValue, "shortfall": ""])
+            if await runProfileSync(uid: uid) == .saved {   // create the row
+                defaults.set(true, forKey: "cx.hasBoundAccount")
+                bound = true
+            }                                            // create failed → stay unbound, retry
+        case .retry(let reason):
+            // Transient failure, or a server profile we can't read: keep local
+            // state, never overwrite the cloud. Logged on the first failure of a
+            // streak and every 10th after (retries run every 60 s).
+            if bindState.failures % 10 == 0 {
+                Telemetry.nonFatal("profile_load_failed", ["reason": reason, "attempt": bindState.failures + 1])
+            }
+        case .ignoreStale:
+            break                                        // signed-in account changed meanwhile
+        }
+        let current = sb.isSignedIn ? sb.userId : nil
+        if let delay = bindState.finish(user: uid, bound: bound, currentUser: current) {
+            scheduleBindRetry(after: delay, for: uid)
         }
     }
 
-    /// Save the latest state, then forget the account (used on sign-out).
+    /// Retry the bind after `delay`, only if the same account is still signed in
+    /// and still unbound by then.
+    private func scheduleBindRetry(after delay: TimeInterval, for uid: String?) {
+        bindRetryTask?.cancel()
+        bindRetryTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            guard !Task.isCancelled, let self else { return }
+            self.bindRetryTask = nil
+            let sb = SupabaseService.shared
+            guard sb.isSignedIn, uid == nil || sb.userId == uid, !self.accountBound else { return }
+            await self.bind(showsSyncing: false)
+        }
+    }
+
+    /// Save the latest state, then forget the account (used on sign-out). The
+    /// save only happens if the account is bound (never over an unread profile).
+    ///
+    /// The sync record (`cx.profileSync.<uid>`) is kept: if that last save
+    /// didn't reach the server, its `pending` state is merged in on the next
+    /// sign-in to this account. A record that never got past sign-in (no
+    /// successful first sync) is dropped, so its `start` can't be misapplied.
     func unbindAccount() async {
+        bindRetryTask?.cancel(); bindRetryTask = nil
+        let uid = SupabaseService.shared.userId ?? syncUid
         await pushProfileNow()
-        accountBound = false
+        if let uid, !loadSyncRecord(uid).bootstrapped { defaults.removeObject(forKey: ProfileSyncRecord.key(uid)) }
+        bindState.reset()
+        syncEngine = nil; syncUid = nil
+        localProfileOwner = nil
+        legacyProfileOwner = nil
         resetProgress()
     }
 
     /// Forget a just-deleted account and wipe local progress WITHOUT saving to
     /// the cloud (the account no longer exists). Used after account deletion.
     func wipeAfterAccountDeletion() {
-        accountBound = false
+        bindRetryTask?.cancel(); bindRetryTask = nil
+        if let uid = syncUid ?? localProfileOwner ?? SupabaseService.shared.userId {
+            defaults.removeObject(forKey: ProfileSyncRecord.key(uid))
+            defaults.removeObject(forKey: ProfileRecoveryStore.key(uid))
+        }
+        bindState.reset()
+        syncEngine = nil; syncUid = nil
+        localProfileOwner = nil
+        legacyProfileOwner = nil
         resetProgress()
         defaults.set(false, forKey: "cx.hasBoundAccount")
     }
 
     private func autosaveProfile() {
-        guard accountBound, SupabaseService.shared.isSignedIn else { return }
-        Task { await pushProfileNow() }
+        let sb = SupabaseService.shared
+        guard sb.isSignedIn else { return }
+        if accountBound { Task { await pushProfileNow() }; return }
+        // Not bound (e.g. the bind keeps failing offline) but the local progress
+        // is this account's: record it as `pending` (nothing is sent), so it is
+        // merged in on the next bind even after a sign-out. Never during a bind.
+        guard bindTask == nil, let uid = sb.userId, localProfileOwner == uid else { return }
+        var engine = makeSyncEngine(uid)
+        if engine.notePending(local: exportProfileJSON(base: engine.record.base)) {
+            saveSyncRecord(engine.record, uid)
+        }
     }
 
+    /// Push this account's progress to the cloud. Refuses while the account is
+    /// unbound, so local/default state can never overwrite a server profile
+    /// that wasn't loaded. Single-flight: waits for a bind or save in flight,
+    /// then runs one sync cycle (compare-and-swap on the server version).
     func pushProfileNow() async {
-        guard SupabaseService.shared.isSignedIn,
-              let data = try? JSONEncoder().encode(exportProfile()) else { return }
-        await SupabaseService.shared.saveProfile(data)
+        await waitForProfileWork()
+        let sb = SupabaseService.shared
+        guard sb.isSignedIn, let uid = sb.userId, bindState.isBound(uid), syncUid == uid else { return }
+        let task = Task { [weak self] in
+            _ = await self?.runProfileSync(uid: uid)
+            self?.saveTask = nil
+        }
+        saveTask = task
+        await task.value
+    }
+
+    /// Wait until no bind / save / pull is running.
+    private func waitForProfileWork() async {
+        while true {
+            if let b = bindTask { await b.value; continue }
+            if let s = saveTask { await s.value; continue }
+            return
+        }
+    }
+
+    /// Foreground: run a sync cycle. With nothing new locally it only reads the
+    /// row and merges another device's progress if the version moved (§4.2);
+    /// otherwise it saves.
+    func pullProfileIfNewer() async {
+        await pushProfileNow()
+    }
+
+    private enum ProfileSyncResult { case saved, failed, gaveUp }
+
+    /// One sync cycle (PROFILE_SYNC.md §4): resolve lost replies by save id,
+    /// pull when nothing changed, else stamp + send with the last-seen version and
+    /// merge + resend on a conflict (up to 4 sends); fall back to the legacy upsert
+    /// on an old server; keep pending / unacked (and the same expected version) on
+    /// any failure. Callers serialize it.
+    private func runProfileSync(uid: String) async -> ProfileSyncResult {
+        let sb = SupabaseService.shared
+        guard syncUid == uid, var engine = syncEngine else { return .failed }
+        engine.beginCycle()
+        defer { if syncUid == uid { syncEngine = engine }; saveSyncRecord(engine.record, uid) }
+        while true {
+            switch engine.next(local: exportProfileJSON(base: engine.record.base), today: Self.gmtDay()) {
+            case .done(let outcome):
+                switch outcome {
+                case .saved, .upToDate, .pulled:
+                    if outcome == .pulled { Telemetry.event("profile_merged", ["source": "pull"]) }
+                    return .saved
+                case .gaveUp:
+                    Telemetry.nonFatal("profile_save_failed", ["reason": "conflicts"])
+                    return .gaveUp
+                case .blocked:
+                    Telemetry.nonFatal("profile_save_failed", ["reason": "unacked_limit"])
+                    return .failed
+                case .failed:
+                    return .failed
+                }
+            case .load:
+                saveSyncRecord(engine.record, uid)
+                let read = await readProfileRow(uid)
+                // Signed out / switched account meanwhile: keep the record, apply nothing.
+                guard syncUid == uid, sb.isSignedIn, sb.userId == uid else { return .failed }
+                if let merged = engine.handleLoad(read, local: exportProfileJSON(base: engine.record.base)),
+                   !applyProfileJSON(merged) {
+                    Telemetry.nonFatal("profile_merge_failed", ["stage": "pull"])
+                }
+            case .send(let req, let stamped):
+                // The stamped (pruned) state is now the live state; pending + unacked
+                // are on disk before anything is sent.
+                applySyncMeta(from: stamped)
+                syncEngine = engine
+                saveSyncRecord(engine.record, uid)
+                let resp: ProfileSaveResponse
+                switch req {
+                case .rpc(let state, let version):
+                    resp = await sb.saveProfileVersioned(state, expectedVersion: version, expectedUserId: uid)
+                case .legacy(let state):
+                    resp = await sb.saveProfile(state, expectedUserId: uid) ? .legacySaved : .failed(reason: "legacy")
+                }
+                guard syncUid == uid, sb.isSignedIn, sb.userId == uid else { return .failed }
+                if let merged = engine.handleSave(resp, local: exportProfileJSON(base: engine.record.base)),
+                   !applyProfileJSON(merged) {
+                    Telemetry.nonFatal("profile_merge_failed", ["stage": "save"])
+                }
+            }
+            syncEngine = engine
+            saveSyncRecord(engine.record, uid)
+        }
+    }
+
+    /// The account's row, for the sync cycle.
+    private func readProfileRow(_ uid: String) async -> ProfileRowRead {
+        switch await SupabaseService.shared.loadProfile(userId: uid) {
+        case .found(let data, let version):
+            guard let state = (try? JSONSerialization.jsonObject(with: data)) as? ProfileJSON else { return .failed }
+            return .found(state: state, version: version)
+        case .empty(let rowExists, let version):
+            return .found(state: nil, version: version ?? (rowExists ? nil : 0))
+        case .failed:
+            return .failed
+        }
+    }
+
+    // MARK: Profile ownership, sync record, recovery
+
+    private func makeSyncEngine(_ uid: String) -> ProfileSyncEngine {
+        ProfileSyncEngine(record: loadSyncRecord(uid), deviceId: profileDeviceId)
+    }
+
+    /// Stable id of this install for `_sync.saves.<deviceId>`.
+    private var profileDeviceId: String {
+        if let id = defaults.string(forKey: "cx.profileSync.deviceId"), !id.isEmpty { return id }
+        let id = UUID().uuidString.lowercased()
+        defaults.set(id, forKey: "cx.profileSync.deviceId")
+        return id
+    }
+
+    /// Which account the live local progress belongs to (set when it was
+    /// applied from / claimed for that account; cleared on sign-out).
+    private var localProfileOwner: String? {
+        get { defaults.string(forKey: "cx.profileSync.localOwner") }
+        set { defaults.set(newValue, forKey: "cx.profileSync.localOwner") }
+    }
+
+    /// Adoption rule (§4.4): an old store build kept no owner marker — its local
+    /// progress belongs to the account whose session it had stored. Captured once,
+    /// on the first launch of this build; cleared after the first bind / sign-out.
+    private var legacyProfileOwner: String? {
+        get { defaults.string(forKey: "cx.profileSync.legacyOwner") }
+        set { defaults.set(newValue, forKey: "cx.profileSync.legacyOwner") }
+    }
+
+    private static func migrateProfileOwner(_ d: UserDefaults) {
+        guard !d.bool(forKey: "cx.profileSync.ownerMigrated") else { return }
+        d.set(true, forKey: "cx.profileSync.ownerMigrated")
+        // A build with owner markers (v1+) has already decided ownership.
+        guard d.string(forKey: "cx.profileSync.localOwner") == nil,
+              d.bool(forKey: "cx.hasBoundAccount"),
+              let uid = d.string(forKey: "cx.sbUserId"), !uid.isEmpty else { return }
+        d.set(uid, forKey: "cx.profileSync.legacyOwner")
+    }
+
+    private func localOwnership(for uid: String) -> ProfileLocalOwnership {
+        let owner = localProfileOwner, legacy = legacyProfileOwner
+        if owner == uid || (owner == nil && legacy == uid) { return .owned }
+        if owner != nil || legacy != nil { return .otherAccount }
+        return .guest
+    }
+
+    private func loadSyncRecord(_ uid: String) -> ProfileSyncRecord {
+        ProfileSyncRecord(data: defaults.data(forKey: ProfileSyncRecord.key(uid))) ?? ProfileSyncRecord()
+    }
+
+    private func saveSyncRecord(_ r: ProfileSyncRecord, _ uid: String) {
+        if let d = r.encoded() { defaults.set(d, forKey: ProfileSyncRecord.key(uid)) }
+    }
+
+    /// §6: keep the pre-merge local profile + server copy on the device (90 days)
+    /// and upload it to `profile_recovery` when the server has it (404 → stays local).
+    private func keepRecoveryCopy(uid: String, result r: ProfileBootstrapResult) {
+        guard let local = r.recoveryLocal else { return }
+        let key = ProfileRecoveryStore.key(uid)
+        if let d = ProfileRecoveryStore.appending(defaults.data(forKey: key), outcome: (r.recoveryReason ?? r.outcome.rawValue), local: local,
+                                                  server: r.recoveryServer, shortfall: r.shortfall,
+                                                  now: Date().timeIntervalSince1970) {
+            defaults.set(d, forKey: key)
+        }
+        let server = r.recoveryServer, shortfall = r.shortfall, reason = (r.recoveryReason ?? r.outcome.rawValue)
+        Task { await SupabaseService.shared.uploadProfileRecovery(reason: reason, local: local, server: server,
+                                                                   shortfall: shortfall, expectedUserId: uid) }
+    }
+
+    // MARK: Profile JSON (keeps the other platform's keys)
+
+    private static func storeJSON(_ v: ProfileJSON?, _ key: String, _ d: UserDefaults) {
+        if let v, let data = try? JSONSerialization.data(withJSONObject: v) { d.set(data, forKey: key) }
+        else { d.removeObject(forKey: key) }
+    }
+
+    /// Record a once-only reward (`_awards`, PROFILE_SYNC.md §2): `amounts` are
+    /// doc-shaped (same paths as the profile JSON) and exactly what was granted.
+    private func grantAward(_ key: String, _ amounts: ProfileJSON) {
+        var a = awards ?? [:]
+        a[key] = ["d": Self.gmtDay(), "v": amounts] as [String: Any]
+        awards = a
+    }
+
+    /// The live `_sync` / `_awards` become those of `doc` (a stamped save or a merge).
+    private func applySyncMeta(from doc: ProfileJSON) {
+        awards = doc[ProfileMerge.awardsKey] as? ProfileJSON
+        syncMeta = doc[ProfileMerge.syncKey] as? ProfileJSON
+    }
+
+    /// Keys this build writes (top level and inside `sim`). Anything else in the
+    /// server JSON belongs to the other app and is carried through untouched.
+    private static let profileKeys: Set<String> = [
+        "lifetimeXP", "coins", "life", "displayName", "country", "streak", "lastActiveEpochDay",
+        "highestStreak", "streakFreezes", "activeDays", "lastLifeDay", "lastEnergyTS", "solvedDailyDays",
+        "solvedCaseIDs", "caseTrophies", "specialtySolved", "casesSolved", "casesFinished", "weeklyXP",
+        "leagueCasesThisWeek", "lastLeagueWeek", "gold", "silver", "bronze", "topThreeFinishes",
+        "leagueTier", "lastLeagueResultWeek", "sim", "avgHistory", "avgCount", "mcq", "scoreHistory",
+        "competencies"]
+    private static let simKeys: Set<String> = [
+        "freeSimCaseUsed", "simCasesThisWeek", "lastSimWeek", "solvedSimCaseIDs", "inProgressSim"]
+    /// Set-valued lists: kept in the server's order, new members appended sorted,
+    /// so an unchanged set always exports identically (no phantom "changes").
+    private static let setKeys = ["activeDays", "solvedDailyDays", "solvedCaseIDs"]
+
+    /// The account profile as JSON, overlaid on `base` (the last server state)
+    /// so keys only the other platform writes (position, caseCompletedAt,
+    /// caseXP, …), top level and inside `sim`, survive this device's saves.
+    /// `_awards` / `_sync` are the live sync metadata.
+    func exportProfileJSON(base: ProfileJSON?) -> ProfileJSON {
+        guard let data = try? JSONEncoder().encode(exportProfile()),
+              var known = (try? JSONSerialization.jsonObject(with: data)) as? ProfileJSON else {
+            Telemetry.nonFatal("profile_save_failed", ["reason": "encode"])
+            return base ?? [:]
+        }
+        for k in Self.setKeys { known[k] = Self.stableOrder(known[k], like: base?[k]) }
+        var out = base ?? [:]
+        for k in Self.profileKeys where known[k] == nil && out[k] != nil { out[k] = NSNull() }
+        for (k, v) in known where k != "sim" { out[k] = v }
+        if let simKnown = known["sim"] as? ProfileJSON {
+            let baseSim = base?["sim"] as? ProfileJSON
+            var sim = baseSim ?? [:]
+            for k in Self.simKeys where simKnown[k] == nil && sim[k] != nil { sim[k] = NSNull() }
+            for (k, v) in simKnown { sim[k] = v }
+            sim["solvedSimCaseIDs"] = Self.stableOrder(simKnown["solvedSimCaseIDs"], like: baseSim?["solvedSimCaseIDs"])
+            out["sim"] = sim
+        }
+        out[ProfileMerge.awardsKey] = awards
+        out[ProfileMerge.syncKey] = syncMeta
+        return out
+    }
+
+    private static func stableOrder(_ value: Any?, like base: Any?) -> Any? {
+        guard let items = value as? [Any] else { return value }
+        let baseItems = (base as? [Any]) ?? []
+        var kept: [Any] = []
+        for b in baseItems where items.contains(where: { ProfileMerge.deepEqual($0, b) })
+                              && !kept.contains(where: { ProfileMerge.deepEqual($0, b) }) {
+            kept.append(b)
+        }
+        let extra = items.filter { x in !kept.contains(where: { ProfileMerge.deepEqual($0, x) }) }
+            .sorted { "\($0)".localizedStandardCompare("\($1)") == .orderedAscending }
+        return kept + extra
+    }
+
+    /// Apply a profile JSON through the normal `applyProfile` path (plus its sync
+    /// metadata). False (and nothing applied) if it doesn't decode.
+    @discardableResult
+    private func applyProfileJSON(_ json: ProfileJSON) -> Bool {
+        guard let data = try? JSONSerialization.data(withJSONObject: json),
+              let p = try? JSONDecoder().decode(ProfileState.self, from: data) else { return false }
+        applyProfile(p)
+        applySyncMeta(from: json)
+        return true
     }
 
     // MARK: - League promotion
@@ -495,7 +990,9 @@ final class AppState: ObservableObject {
     /// how many players were in the room — the zones are a third of that, so a
     /// part-full room still moves only a third (and a room under
     /// `Seed.leagueMinPlayers` moves nobody).
-    func applyLeagueResult(rank: Int, groupSize: Int) -> LeagueReward? {
+    /// `week` = the week recorded in `lastLeagueResultWeek` for this rollover (the
+    /// `_awards` key `league:<week>`).
+    func applyLeagueResult(rank: Int, groupSize: Int, week: Int = AppState.gmtWeek()) -> LeagueReward? {
         guard rank >= 1 else { return nil }
         let zones = LeagueZones(size: groupSize)
         if zones.isPromotion(rank: rank) {
@@ -507,11 +1004,16 @@ final class AppState: ObservableObject {
             coins += award
             let reward = LeagueReward(rank: rank, league: league, coins: award)
             lifetimeXP += reward.xp
+            // One league result per account per week (§2).
+            var amounts: ProfileJSON = ["coins": award, "lifetimeXP": reward.xp]
+            if rank <= 3 { amounts["topThreeFinishes"] = 1 }
+            grantAward("league:\(week)", amounts)
             return reward
         }
         // Safe zone (middle) → stay in the league and earn a small coin reward.
         if rank <= zones.safeThrough {
             coins += Seed.leagueSafeReward
+            grantAward("league:\(week)", ["coins": Seed.leagueSafeReward])
         }
         return nil   // demotion (bottom zone) is handled by applyLeagueDemotion
     }
@@ -653,12 +1155,19 @@ final class AppState: ObservableObject {
         guard inserted, !sp.isEmpty else { return }
         let n = (specialtySolved[sp] ?? 0) + 1
         specialtySolved[sp] = n
+        // A case's first solve counts toward its specialty once per account (§2).
+        grantAward("solve:\(id.uuidString)", ["specialtySolved": [sp: 1]])
         // Mastery-trophy coin reward, paid once as each tier is reached.
+        let tier: (level: Int, reward: Int)?
         switch n {
-        case Self.bronzeMastery: coins += Self.bronzeTrophyReward
-        case Self.silverMastery: coins += Self.silverTrophyReward
-        case Self.goldMastery:   coins += Self.goldTrophyReward
-        default: break
+        case Self.bronzeMastery: tier = (1, Self.bronzeTrophyReward)
+        case Self.silverMastery: tier = (2, Self.silverTrophyReward)
+        case Self.goldMastery:   tier = (3, Self.goldTrophyReward)
+        default: tier = nil
+        }
+        if let tier {
+            coins += tier.reward
+            grantAward("mastery:\(sp):\(tier.level)", ["coins": tier.reward])
         }
     }
 
@@ -675,6 +1184,7 @@ final class AppState: ObservableObject {
     func registerDailyActivity() {
         let today = Self.gmtDay()
         guard lastActiveEpochDay != today else { return }   // already counted today
+        var freezesUsed = 0
         if lastActiveEpochDay == 0 {
             streak = 1                                      // first ever play
         } else {
@@ -683,6 +1193,7 @@ final class AppState: ObservableObject {
                 streak += 1
             } else if missed <= streakFreezes {
                 streakFreezes -= missed                     // freezes save the streak
+                freezesUsed = missed
                 streak += 1
             } else {
                 // Queue the commiseration — surfaced once the case flow closes, so
@@ -696,11 +1207,18 @@ final class AppState: ObservableObject {
         let brokeRecord = streak > highestStreak
         if brokeRecord { highestStreak = streak }              // track the record
         // Daily-activity coin rewards (see Cortex Shop → How to Earn Coins).
+        var granted = 0
         if streak > 0 {
-            coins += 100                                        // completed today's daily streak
-            if brokeRecord && streak > 1 { coins += 500 }       // broke your highest-ever streak
-            if streak % 10 == 0 { coins += 500 }                // every 10-day streak milestone
+            granted += 100                                      // completed today's daily streak
+            if brokeRecord && streak > 1 { granted += 500 }     // broke your highest-ever streak
+            if streak % 10 == 0 { granted += 500 }              // every 10-day streak milestone
+            coins += granted
         }
+        // Once per account per day (PROFILE_SYNC.md §2): the same day on two devices counts once.
+        var amounts: ProfileJSON = [:]
+        if granted > 0 { amounts["coins"] = granted }
+        if freezesUsed > 0 { amounts["streakFreezes"] = -freezesUsed }
+        if !amounts.isEmpty { grantAward("daily:\(today)", amounts) }
     }
 
     /// Streaks are no longer shown in the app, so a queued streak-loss is just

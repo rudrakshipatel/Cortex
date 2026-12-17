@@ -130,18 +130,31 @@ struct SimEncounterView: View {
         }
         // The walkthrough drives the Perform sheet (open for steps 7–8, closed for
         // step 9). Never a real control tap, so no clinical action is executed.
+        // Voice failed (mic denied, recognition / upload / server error): switch to
+        // the typed input with whatever was heard pre-filled. Never sent for the
+        // player — they review it and tap send.
+        .onChange(of: store.voiceFallback) { _, fallback in
+            guard let fallback else { return }
+            if !fallback.text.isEmpty, draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                draft = fallback.text
+            }
+            if !showChart, !showAct, !showDrVix, !walkthrough.isActive { typing = true }
+            store.voiceFallback = nil
+        }
         .onChange(of: walkthrough.index) { _, _ in syncTourSheet() }
         .onChange(of: walkthrough.isActive) { _, active in
             if active { syncTourSheet() }
             else if tourOpenedPerform { tourOpenedPerform = false; showAct = false }
         }
-        .sheet(isPresented: $showChart) { SimChartSheet(store: store).outOfCreditsSheet() }
+        .sheet(isPresented: $showChart) { SimChartSheet(store: store).outOfCreditsSheet().simNotice(store) }
         .sheet(isPresented: $showMonitor) { SimMonitorSheet(store: store) }
         .sheet(isPresented: $showTranscript) { SimTranscriptSheet(store: store) }
-        .sheet(isPresented: $showAct) { SimActSheet(store: store, walkthrough: walkthrough).outOfCreditsSheet() }
-        .sheet(isPresented: $showDrVix) { SimDrVixSheet(store: store).outOfCreditsSheet() }
+        .sheet(isPresented: $showAct) { SimActSheet(store: store, walkthrough: walkthrough).outOfCreditsSheet().simNotice(store) }
+        .sheet(isPresented: $showDrVix) { SimDrVixSheet(store: store).outOfCreditsSheet().simNotice(store) }
         // AI credits ran out mid-case → offer a top-up (sheets above present their own).
         .outOfCreditsSheet()
+        // A request the server refused for good (rate limit, too long, switched off).
+        .simNotice(store)
         .sheet(isPresented: $showProGate) { GoProSheet().environmentObject(app) }
         .alert("End this case?", isPresented: $confirmEnd) {
             Button("Keep going", role: .cancel) {}
@@ -464,6 +477,13 @@ struct SimEncounterView: View {
     // then End case at the very bottom.
     private var bottomBar: some View {
         VStack(spacing: 10) {
+            // The avatar (and its voice status line) is hidden while typing:
+            // keep a voice failure's explanation visible above the text box.
+            if typing, case .unavailable(let m) = store.voiceState {
+                Text(m).font(Sim.mono(10)).foregroundStyle(Sim.amber)
+                    .multilineTextAlignment(.center).lineLimit(3)
+                    .frame(maxWidth: .infinity)
+            }
             composer
             // While typing, hide CHART/PERFORM + End case so the input box sits
             // right above the keyboard and the conversation keeps its space.
@@ -499,4 +519,23 @@ struct SimEncounterView: View {
                 .stroke(bordered ? CX.ink : .clear, lineWidth: 1.5))
         }.buttonStyle(PressStyle())
     }
+}
+
+/// Shows `SimulatorStore.notice` — the server's message for a request it
+/// refused (rate limited, input too long, feature switched off) — as an alert.
+private struct SimNoticeAlert: ViewModifier {
+    @ObservedObject var store: SimulatorStore
+    func body(content: Content) -> some View {
+        content.alert("Couldn't send that", isPresented: Binding(
+            get: { store.notice != nil },
+            set: { if !$0 { store.notice = nil } })) {
+            Button("OK", role: .cancel) { store.notice = nil }
+        } message: {
+            Text(store.notice ?? "")
+        }
+    }
+}
+
+extension View {
+    func simNotice(_ store: SimulatorStore) -> some View { modifier(SimNoticeAlert(store: store)) }
 }
