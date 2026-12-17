@@ -1,6 +1,6 @@
 import Foundation
 
-/// Picks which animated patient character (patient-1 … patient-12, the bundled
+/// Picks which animated patient character (patient-1 … patient-30, the bundled
 /// talking-avatar HTML files) represents a case. Shared by Simulator cases and
 /// practice (clinical) cases so both show the same cast of characters.
 ///
@@ -21,11 +21,19 @@ enum PatientAvatar {
         switch historian(age: age, text: text) {
         case .patient:
             let male = sex.lowercased().hasPrefix("m")
-            if male { pool = age >= 60 ? [6, 9] : (age < 35 ? [1, 3] : [10, 11]) }
-            else    { pool = age >= 60 ? [5, 8] : (age < 35 ? [2, 12] : [4, 7]) }
-        case .mother:   pool = [2, 4, 7, 8, 12]            // young-to-middle adult women
-        case .father:   pool = [1, 3, 10, 11]              // young-to-middle adult men
-        case .relative: pool = [1, 3, 4, 6, 7, 8, 10, 11]  // any mature adult (gender unknown)
+            // 13–30 = the 2026-12-17 cast (listed below).
+            if male { pool = age >= 60 ? [6, 9, 24] : (age < 35 ? [1, 3, 13, 14, 15, 21] : [10, 11, 22, 25, 26]) }
+            else    { pool = age >= 60 ? [5, 8, 30] : (age < 35 ? [2, 12, 16, 17, 18, 19, 20] : [4, 7, 23, 27, 28, 29]) }
+        // young-to-middle adult women
+        case .mother:   pool = [2, 4, 7, 8, 12, 16, 17, 18, 19, 20, 23, 27, 28, 29]
+        // young-to-middle adult men
+        case .father:   pool = [1, 3, 10, 11, 13, 14, 21, 22, 25, 26]
+        // any mature adult (gender unknown)
+        case .relative: pool = [1, 3, 4, 6, 7, 8, 10, 11, 14, 21, 22, 23, 24, 25, 26, 28, 29, 30]
+        // New cast: men <35 13 Jamaican, 14 Irish, 15 hoodie, 21 bearded;
+        // men 35–59 22 glasses, 25 Korean, 26 salt-and-pepper; man ≥60 24 plaid;
+        // women <35 16 curly, 17 cardigan, 18 dupatta, 19 auburn, 20 Swedish braid;
+        // women 35–59 23 bob, 27 Jamaican, 28 Rebecca, 29 Filipina; woman ≥60 30 pearls.
         }
         let h = seed.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0x7fffffff }
         return "patient-\(pool[h % pool.count])"

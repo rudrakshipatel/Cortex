@@ -1603,7 +1603,7 @@ extension ClinicalCase {
     /// Difficulty 1…5 (defaults to a middle 3).
     var difficultyLevel: Int { Swift.min(5, Swift.max(1, difficulty ?? 3)) }
 
-    /// The animated patient character (patient-1 … patient-12) shown for this
+    /// The animated patient character (patient-1 … patient-30) shown for this
     /// case — the same cast the Simulator uses, picked by age, sex and who gives
     /// the history. Stable per case.
     var avatarName: String {
