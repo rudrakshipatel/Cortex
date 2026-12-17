@@ -11,7 +11,7 @@
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { creditGate, chargeCredits, insufficientCredits, geminiSpend } from "../_shared/credits.ts";
-import { overDailyCap, tooMany } from "../_shared/limits.ts";
+import { dailyCap } from "../_shared/limits.ts";
 
 const MAX_CONTEXT_CHARS = 30_000;   // one case is far smaller
 const MAX_MESSAGE_CHARS = 4_000;
@@ -63,6 +63,7 @@ async function askGemini(system: string, history: ChatMessage[]): Promise<{ repl
     `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${key}`;
   const res = await fetch(url, {
     method: "POST",
+    signal: AbortSignal.timeout(30_000),   // never hang the request on a stalled provider
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       system_instruction: { parts: [{ text: system }] },
@@ -109,7 +110,8 @@ Deno.serve(async (req) => {
   const service = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
   const gate = await creditGate(service, userData.user.id);
   if (!gate.allowed) return insufficientCredits();
-  if (await overDailyCap(service, userData.user.id)) return tooMany();
+  const capped = await dailyCap(service, userData.user.id, "ask-ai");
+  if (capped) return capped;
 
   try {
     const { reply, raw } = await askGemini(system, history);

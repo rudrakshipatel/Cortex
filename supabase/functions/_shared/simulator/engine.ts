@@ -142,6 +142,26 @@ export class SimulationEngine {
   /** Order an investigation. Validates + checks availability, applies the
    *  predefined turnaround (result becomes available only once the sim clock
    *  passes it — see advanceTime), stores it in state, and records the action. */
+  /** In-flight LLM inferences started by prefetchInvestigations, by normalised key. */
+  private readonly prefetched = new Map<string, Promise<InvestigationResult | null>>();
+
+  /** Tests ordered together as one batch are independent of each other: start the
+   *  LLM inference for every un-authored one IN PARALLEL, each from the chart as it
+   *  stood when the batch was ordered. orderInvestigation() then applies them one by
+   *  one, in order, exactly as before (same logging, timing, scoring). Authored
+   *  results are deterministic and are never prefetched. */
+  prefetchInvestigations(keys: string[]): void {
+    const infer = this.deps.investigationInference;
+    if (!infer) return;
+    for (const key of keys) {
+      const norm = key.trim().toLowerCase();
+      const authored = !!(this.deps.truth.investigations[key] ?? this.deps.truth.investigations[norm]);
+      if (authored || this.prefetched.has(norm)
+          || this.state.investigationResults.some((r) => r.key === norm || r.key === key)) continue;
+      this.prefetched.set(norm, infer(this.buildInvestigationInput(key)).catch(() => null));
+    }
+  }
+
   async orderInvestigation(key: string): Promise<InvestigationOrderOutcome> {
     const at = this.state.timeElapsedMin;
     this.state.student.investigations.push({ atMin: at, key });
@@ -157,7 +177,10 @@ export class SimulationEngine {
       : undefined;
 
     if (!result && !authored && this.deps.investigationInference) {
-      const inferred = await this.deps.investigationInference(this.buildInvestigationInput(key));
+      // A batch order (prefetchInvestigations) may already have this inference in flight.
+      const pre = this.prefetched.get(norm);
+      if (pre) this.prefetched.delete(norm);
+      const inferred = await (pre ?? this.deps.investigationInference(this.buildInvestigationInput(key)));
       if (inferred) result = inferred;
     }
 

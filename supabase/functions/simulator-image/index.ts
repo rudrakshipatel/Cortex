@@ -18,7 +18,7 @@
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { creditGate, chargeCredits, insufficientCredits } from "../_shared/credits.ts";
-import { hasRecentEncounter, overDailyCap, tooMany } from "../_shared/limits.ts";
+import { hasRecentEncounter, dailyCap } from "../_shared/limits.ts";
 
 const json = (b: unknown, s = 200) =>
   new Response(JSON.stringify(b), { status: s, headers: { "Content-Type": "application/json" } });
@@ -52,7 +52,8 @@ Deno.serve(async (req) => {
   if (!gate.allowed) return insufficientCredits();
   // Images only exist inside a simulator case: refuse callers who aren't playing one.
   if (!(await hasRecentEncounter(service, userData.user.id))) return json({ error: "Start a simulator case first." }, 403);
-  if (await overDailyCap(service, userData.user.id)) return tooMany();
+  const capped = await dailyCap(service, userData.user.id, "simulator-image");
+  if (capped) return capped;
 
   const provider = Deno.env.get("SIM_IMAGE_PROVIDER") ?? "openai";
   const model = Deno.env.get("SIM_MODEL_IMAGE") ?? "gpt-image-2.6-flare";

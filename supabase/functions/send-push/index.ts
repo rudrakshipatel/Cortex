@@ -75,6 +75,7 @@ function apnsPayload(m: Msg) {
 async function apnsSendOnce(host: string, jwt: string, token: string, m: Msg) {
   const silent = m.kind === "rate_us";
   const r = await fetch(`https://${host}/3/device/${token}`, {
+    signal: AbortSignal.timeout(15_000),
     method: "POST",
     headers: {
       authorization: `bearer ${jwt}`,
@@ -124,6 +125,7 @@ async function fcmAccess(): Promise<{ token: string; project: string } | null> {
     { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["sign"]);
   const sig = await crypto.subtle.sign("RSASSA-PKCS1-v1_5", key, enc.encode(unsigned));
   const r = await fetch("https://oauth2.googleapis.com/token", {
+    signal: AbortSignal.timeout(15_000),
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion: `${unsigned}.${b64url(sig)}` }),
@@ -146,6 +148,7 @@ async function sendAndroid(auth: { token: string; project: string }, token: stri
   }
   try {
     const r = await fetch(`https://fcm.googleapis.com/v1/projects/${auth.project}/messages:send`, {
+      signal: AbortSignal.timeout(15_000),
       method: "POST",
       headers: { authorization: `Bearer ${auth.token}`, "content-type": "application/json" },
       body: JSON.stringify({ message }),
@@ -196,7 +199,9 @@ Deno.serve(async (req) => {
   const test = input.test === true;
 
   // Recipients.
-  let q = db.from("devices").select("id, apns_token, platform");
+  // Deterministic paging: .range() without ORDER BY can skip or repeat rows between
+  // pages; ordering by the primary key makes every page stable.
+  let q = db.from("devices").select("id, apns_token, platform").order("id", { ascending: true });
   if (test) {
     const { data: admins } = await db.from("admins").select("id");
     q = q.in("user_id", (admins ?? []).map((a: { id: string }) => a.id));

@@ -17,6 +17,7 @@ import {
   ElevenLabsSttProvider, ElevenLabsTtsProvider,
 } from "./providers.ts";
 import type { SimStore, LoadedCase } from "./store.ts";
+import { logEvent } from "../log.ts";
 import { createPatientState, type PatientState, type VitalSigns, type ExamFinding, type InvestigationResult, type Sex } from "./patient_state.ts";
 import type { SimEvent } from "./events.ts";
 import type { CaseTruth } from "./deterministic.ts";
@@ -184,26 +185,56 @@ export function serviceClient(env: Env = denoEnv): SupabaseClient {
   return createClient(env("SUPABASE_URL")!, env("SUPABASE_SERVICE_ROLE_KEY")!);
 }
 
+/** Another request saved this encounter's state after we loaded it. */
+export class StateConflictError extends Error {
+  constructor(encounterId: string) { super(`state_conflict: encounter ${encounterId} was updated concurrently`); }
+}
+
+const missingFn = (e: { code?: string; message?: string }) =>
+  e.code === "PGRST202" || e.code === "42883" || /could not find the function/i.test(e.message ?? "");
+
 export class SupabaseSimStore implements SimStore {
-  constructor(private readonly db: SupabaseClient) {}
+  /** state version per encounter as last loaded/saved (optimistic concurrency). */
+  private readonly versions = new Map<string, number>();
+
+  constructor(private readonly db: SupabaseClient, private readonly ctx: { requestId?: string } = {}) {}
 
   async loadCase(caseId: string): Promise<LoadedCase | null> {
-    const { data } = await this.db.from("simulator_cases").select("id, truth").eq("id", caseId).maybeSingle();
+    const { data, error } = await this.db.from("simulator_cases").select("id, truth").eq("id", caseId).maybeSingle();
+    if (error) throw new Error(`loadCase failed: ${error.message}`);
     if (!data) return null;
     return { id: data.id, truth: caseTruthFromStored(data.truth ?? {}) };
   }
 
   async loadState(encounterId: string): Promise<PatientState | null> {
-    const { data } = await this.db.from("simulator_patient_state").select("state").eq("encounter_id", encounterId).maybeSingle();
+    // select * so this works before AND after the `version` column exists.
+    const { data, error } = await this.db.from("simulator_patient_state").select("*").eq("encounter_id", encounterId).maybeSingle();
+    if (error) throw new Error(`loadState failed: ${error.message}`);
+    if (data && typeof data.version === "number") this.versions.set(encounterId, data.version);
     const s = data?.state;
     return s && Object.keys(s).length ? (s as PatientState) : null;
   }
 
+  /** Compare-and-swap save: rejects (StateConflictError) if another request saved
+   *  since we loaded, so two concurrent turns can't silently overwrite each other. */
   async saveState(state: PatientState): Promise<void> {
-    await this.db.from("simulator_patient_state").upsert(
+    const expected = this.versions.get(state.encounterId);
+    if (expected !== undefined) {
+      const { data, error } = await this.db.rpc("sim_save_state",
+        { p_encounter: state.encounterId, p_state: state, p_expected_version: expected });
+      if (!error) {
+        if (data === null || data === undefined) throw new StateConflictError(state.encounterId);
+        this.versions.set(state.encounterId, Number(data));
+        return;
+      }
+      if (!missingFn(error)) throw new Error(`saveState failed: ${error.message}`);
+      // Migration not applied yet → legacy last-write-wins upsert (today's behaviour).
+    }
+    const { error } = await this.db.from("simulator_patient_state").upsert(
       { encounter_id: state.encounterId, state, updated_at: new Date().toISOString() },
       { onConflict: "encounter_id" },
     );
+    if (error) throw new Error(`saveState failed: ${error.message}`);
   }
 
   async appendEvents(encounterId: string, events: SimEvent[]): Promise<void> {
@@ -214,25 +245,38 @@ export class SupabaseSimStore implements SimStore {
       score_delta: e.scoreDelta ?? 0,
       payload: e,
     }));
-    await this.db.from("simulator_encounter_events").insert(rows);
+    const { error } = await this.db.from("simulator_encounter_events").insert(rows);
+    if (error) throw new Error(`appendEvents failed: ${error.message}`);
   }
 
   async recordModelCall(encounterId: string, log: Record<string, unknown>): Promise<void> {
-    await this.db.from("simulator_model_calls").insert({ encounter_id: encounterId, log });
+    await this.recordModelCalls(encounterId, [log]);
+  }
+
+  /** Telemetry: one batched insert; tagged with the request id. Never throws. */
+  async recordModelCalls(encounterId: string, logs: Record<string, unknown>[]): Promise<void> {
+    if (!logs.length) return;
+    const rows = logs.map((log) => ({
+      encounter_id: encounterId,
+      log: this.ctx.requestId ? { ...log, requestId: this.ctx.requestId } : log,
+    }));
+    const { error } = await this.db.from("simulator_model_calls").insert(rows);
+    if (error) logEvent("error", "sim_model_calls_write_failed", { encounter_id: encounterId, n: rows.length, msg: error.message });
   }
 
   /** Mark the encounter completed so server-side gating can tell a finished case
    *  from an abandoned one (drives the one-free-case-per-non-Pro-user limit). */
   async markCompleted(encounterId: string): Promise<void> {
-    await this.db.from("simulator_encounters")
+    const { error } = await this.db.from("simulator_encounters")
       .update({ status: "completed", ended_at: new Date().toISOString(), phase: "debrief" })
       .eq("id", encounterId);
+    if (error) throw new Error(`markCompleted failed: ${error.message}`);
   }
 
-  /** Persist a finished encounter's performance. `user_id` is filled server-side
-   *  by a trigger from the encounter, so the caller need not supply it. */
+  /** Persist a finished encounter's performance — at most once per encounter.
+   *  `user_id` is filled server-side by a trigger from the encounter. */
   async savePerformance(record: Record<string, unknown>): Promise<void> {
-    await this.db.from("simulator_performance").insert({
+    const row = {
       encounter_id: record.encounterId,
       case_id: record.caseId,
       overall_score: record.overallScore,
@@ -242,7 +286,14 @@ export class SupabaseSimStore implements SimStore {
         cognitiveBiases: record.cognitiveBiases,
         recommendedLearningAreas: record.recommendedLearningAreas,
       },
-    });
+    };
+    let { error } = await this.db.from("simulator_performance")
+      .upsert(row, { onConflict: "encounter_id", ignoreDuplicates: true });
+    if (error && error.code === "42P10") {
+      // No unique index yet (migration pending) → plain insert, as before.
+      ({ error } = await this.db.from("simulator_performance").insert(row));
+    }
+    if (error) logEvent("error", "sim_performance_write_failed", { encounter_id: record.encounterId, msg: error.message });
   }
 }
 

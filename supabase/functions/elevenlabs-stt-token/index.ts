@@ -10,7 +10,7 @@
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { creditGate, insufficientCredits } from "../_shared/credits.ts";
-import { hasRecentEncounter, overDailyCap, tooMany } from "../_shared/limits.ts";
+import { hasRecentEncounter, dailyCap } from "../_shared/limits.ts";
 
 const json = (b: unknown, s = 200) =>
   new Response(JSON.stringify(b), { status: s, headers: { "Content-Type": "application/json" } });
@@ -34,13 +34,15 @@ Deno.serve(async (req) => {
   if (!gate.allowed) return insufficientCredits();
   // Live transcription is only for the simulator: refuse callers who aren't playing a case.
   if (!(await hasRecentEncounter(service, userData.user.id))) return json({ error: "Start a simulator case first." }, 403);
-  if (await overDailyCap(service, userData.user.id)) return tooMany();
+  const capped = await dailyCap(service, userData.user.id, "elevenlabs-stt-token");
+  if (capped) return capped;
 
   const key = Deno.env.get("ELEVENLABS_API_KEY");
   if (!key) return json({ error: "Live transcription isn't configured on the server." }, 503);
 
   // token_type is a path param; no body needed. Token expires in 15 min, single-use.
   const res = await fetch("https://api.elevenlabs.io/v1/single-use-token/realtime_scribe", {
+    signal: AbortSignal.timeout(10_000),
     method: "POST",
     headers: { "xi-api-key": key },
   });
