@@ -5,13 +5,13 @@ import Foundation
 //
 //  • Release builds ALWAYS talk to production. Staging values are ignored even
 //    if they somehow reach a Release build's Info.plist (the plist is not read).
-//  • Debug builds talk to a staging Supabase project ONLY when one is explicitly
-//    and validly configured in Config/Staging.local.xcconfig (git-ignored; see
-//    Config/Staging.local.xcconfig.example). Otherwise the backend is
-//    "unconfigured": URL and key are empty, so every `isConfigured` check fails
-//    and the app runs offline. Debug NEVER falls back to production.
-//  • The RevenueCat key in Debug is the staging one or nothing — never the
-//    production key (sandbox purchases would hit the production webhook).
+//  • Debug builds ALSO talk to production by default (user decision 2026-12-18:
+//    test builds use the live Cortex project, as before 2026-12-17).
+//  • Staging is opt-in: set CURION_USE_STAGING = YES (plus the staging ref and
+//    anon key) in Config/Staging.local.xcconfig (git-ignored; see the .example).
+//    Then a Debug build uses staging when validly configured, otherwise it is
+//    "unconfigured" (offline) — an opted-in staging build never falls back to
+//    production, and its RevenueCat key is the staging one or nothing.
 //
 // Foundation-only so the logic harness (Tests/run_harness.sh) can test `select`.
 // =============================================================================
@@ -78,9 +78,15 @@ enum AppEnvironment {
     // MARK: Current
 
     /// Chosen once per launch. Release: production, Info.plist not consulted.
+    /// Debug: production too (user decision 2026-12-18), unless staging is
+    /// explicitly switched on with CURION_USE_STAGING = YES in
+    /// Config/Staging.local.xcconfig — then the staging rules below apply.
     static let current: BackendEnvironment = {
         #if DEBUG
-        return select(isReleaseBuild: false, values: valuesFromInfoPlist(Bundle.main.infoDictionary))
+        let info = Bundle.main.infoDictionary
+        let useStaging = ((info?["CurionUseStaging"] as? String) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines).uppercased() == "YES"
+        return select(isReleaseBuild: !useStaging, values: valuesFromInfoPlist(info))
         #else
         return select(isReleaseBuild: true, values: [:])
         #endif

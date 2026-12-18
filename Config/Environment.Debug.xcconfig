@@ -1,12 +1,13 @@
 // Debug builds: backend environment.
 //
-// Debug builds NEVER talk to production. They use a staging Supabase project
-// only when Config/Staging.local.xcconfig (git-ignored, per developer) sets the
-// values below; otherwise the app runs with NO backend (offline) and shows a red
-// "NO BACKEND" badge. See Config/Staging.local.xcconfig.example.
+// Debug builds talk to PRODUCTION (the live Cortex project) by default.
+// To test against staging instead, set CURION_USE_STAGING = YES together with
+// the staging values in Config/Staging.local.xcconfig (git-ignored, per
+// developer). See Config/Staging.local.xcconfig.example.
 //
 // Defaults first, then the optional local file, so the local file wins.
 
+CURION_USE_STAGING = NO
 CURION_STAGING_PROJECT_REF =
 CURION_STAGING_ANON_KEY =
 CURION_STAGING_REVENUECAT_KEY =

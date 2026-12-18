@@ -11,6 +11,8 @@
 //   App Store key (appl_…). Leave empty to disable purchases in Debug. Never use
 //   the production RevenueCat key here (the app ignores it).
 
+// Switch a Debug build to staging (default NO = production).
+CURION_USE_STAGING = YES
 CURION_STAGING_PROJECT_REF = abcdefghijklmnopqrst
 CURION_STAGING_ANON_KEY = eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.REPLACE_WITH_STAGING_ANON_KEY_PAYLOAD.REPLACE_WITH_SIGNATURE
 CURION_STAGING_REVENUECAT_KEY =
