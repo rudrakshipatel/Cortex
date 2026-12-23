@@ -45,6 +45,12 @@ struct AdminDashboard: View {
                 }
 
                 Section {
+                    createLink("Credit Analytics", "chart.bar.fill", CX.olive) { CreditAnalyticsView() }
+                } footer: {
+                    Text("AI credits used and allocated, use by provider, and how much of their month subscribers use.")
+                }
+
+                Section {
                     createLink("Notifications", "bell.badge.fill", CX.orange) { NotificationsAdminView() }
                 } footer: {
                     Text("Send a custom notification, an \"app updated\" notification that opens the store, or the rate-us screen to every user.")

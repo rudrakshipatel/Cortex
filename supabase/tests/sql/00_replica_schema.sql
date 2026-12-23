@@ -192,3 +192,31 @@ begin
 end $function$;
 revoke all on function public.sim_start_encounter(uuid) from public, anon;
 grant execute on function public.sim_start_encounter(uuid) to authenticated, service_role;
+
+-- 2026-12-24: the live price list and subscription event (verbatim body).
+create table public.ai_price_list (key text primary key, usd numeric(14,10) not null, unit text not null default 'token', note text, updated_at timestamptz not null default now());
+create or replace function public.credits_on_subscription(p_user uuid, p_event_id text, p_trial boolean, p_trial_credits numeric, p_trial_end timestamptz)
+returns jsonb language plpgsql security definer set search_path to 'public' as $$
+declare a public.credit_accounts;
+begin
+  a := public._credits_refresh(p_user);
+  if p_event_id is not null and p_event_id <> '' and exists (
+    select 1 from public.credit_ledger where kind = 'monthly_grant' and ref = p_event_id
+  ) then
+    return public._credits_json(a, public.is_pro(p_user)) || jsonb_build_object('duplicate', true);
+  end if;
+  if p_trial then
+    if a.plan_phase = 'trial' and a.free_period_end > now() then
+      update public.credit_accounts set free_period_end = coalesce(p_trial_end, free_period_end), updated_at = now()
+       where user_id = p_user returning * into a;
+    else
+      a := public._credits_new_period(a, p_trial_credits, p_trial_end, 'trial', p_event_id,
+                                      jsonb_build_object('trial', true), false);
+    end if;
+  elsif a.plan_phase = 'paid' and a.free_period_end > now() + interval '1 month' - interval '1 day' then
+    null;   -- the lazy refill already started this period
+  else
+    a := public._credits_new_period(a, 1000, now() + interval '1 month', 'paid', p_event_id);
+  end if;
+  return public._credits_json(a, public.is_pro(p_user));
+end $$;

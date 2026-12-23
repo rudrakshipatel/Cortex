@@ -1535,7 +1535,7 @@ final class SupabaseService: ObservableObject {
 
     // MARK: - HTTP core
     @discardableResult
-    private func send(method: String, path: String, body: Data? = nil,
+    func send(method: String, path: String, body: Data? = nil,
                       admin: Bool = false, player: Bool = false,
                       extraHeaders: [String: String] = [:],
                       retrying: Bool = false,

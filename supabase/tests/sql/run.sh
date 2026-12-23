@@ -39,3 +39,7 @@ echo "== profile history + recovery (migration 8)"
 "${PSQL[@]}" -f "$HERE/history_recovery_test.sql" 2>&1 | grep -E "pass:|FAIL|ERROR|DONE"
 echo "== concurrency (parallel sessions)"
 "$HERE/concurrency_test.sh" "${PSQL[@]}"
+echo "== credit analytics (applied twice)"
+for i in 1 2; do "${PSQL[@]}" -1 -f "$MIG/20261224000100_credit_analytics.sql" >/dev/null; done
+"${PSQL[@]}" -f "$HERE/credit_analytics_test.sql" 2>&1 | grep -E "pass:|FAIL|ERROR|PASSED"
+if [ -n "${SCALE:-}" ]; then echo "== credit analytics at 12,000 subscribers"; "${PSQL[@]}" -t -f "$HERE/credit_analytics_scale.sql" 2>&1 | grep -E "SCALE|Time|ERROR"; fi
