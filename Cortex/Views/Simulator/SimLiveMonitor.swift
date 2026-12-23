@@ -7,12 +7,9 @@ import SwiftUI
 // line above the trace, so labels never collide with the waveform. The traces
 // sweep left to right like a bedside monitor and are true to the paper: 25 mm/s
 // and 10 mm/mV (one large square = 0.2 s = 0.5 mV); RESP runs at 6.25 mm/s.
-// The rhythm comes from the case (Shared/Logic/ECGWaveform.swift). The paper stays
+// The ECG shows the case's finding in the lead where it is seen (ECGWaveform.swift). The paper stays
 // light in dark mode too (it reads as a printed strip).
 // =============================================================================
-
-/// Points per millimetre of ECG paper.
-private let mm: CGFloat = 5
 
 struct SimLiveMonitor: View {
     let vitals: SimVitals
@@ -29,9 +26,10 @@ struct SimLiveMonitor: View {
     private var rr: Double { Double(vitals.rr ?? 16) }
 
     var body: some View {
+        let frame = signal.frame(for: ecg)
         VStack(spacing: 0) {
             HStack {
-                Text("LEAD II · 25 mm/s · 10 mm/mV").font(.system(size: 10, weight: .bold)).kerning(1.0)
+                Text(frame.label(ecg.lead)).font(.system(size: 10, weight: .bold)).kerning(1.0)
                     .foregroundStyle(inkC.opacity(0.55))
                 Spacer()
                 MonitorLivePill()
@@ -41,10 +39,7 @@ struct SimLiveMonitor: View {
             TimelineView(.animation(minimumInterval: 1.0 / 60.0)) { timeline in
                 let now = timeline.date.timeIntervalSinceReferenceDate
                 VStack(spacing: 0) {
-                    // 1.35 mV above the baseline, 0.45 mV below it.
-                    lane("ECG", inkC, now, mmPerSecond: 25, height: 18 * mm, step: 0.5) { t, _ in
-                        (1.35 - signal.ecg(at: t)) * 10 * mm
-                    }
+                    lane("ECG", inkC, now, mmPerSecond: 25, height: frame.height, step: 0.5) { t, _ in frame.y(signal.ecg(at: t)) }
                     lane("PLETH", CX.blue, now, mmPerSecond: 25, height: 44, step: 1.5) { t, h in
                         h * (0.90 - 0.72 * signal.pleth(at: t))
                     }
@@ -75,45 +70,14 @@ struct SimLiveMonitor: View {
     }
 
     /// One labelled trace: the label on its own line, the waveform beneath it.
-    /// The trace stands still while a small gap sweeps across it, writing the newest
-    /// second behind it, so the waves can be read against the squares.
     private func lane(_ label: String, _ color: Color, _ now: Double, mmPerSecond: Double,
                       height: CGFloat, step: CGFloat,
                       y: @escaping (_ time: Double, _ height: CGFloat) -> CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             Text(label).font(.system(size: 9, weight: .bold)).kerning(0.6).foregroundStyle(grid)
                 .padding(.leading, 10).padding(.top, 6)
-            Canvas { ctx, size in
-                guard size.width > 1 else { return }
-                let speed = mmPerSecond * mm                       // points per second
-                let sweep = size.width / speed                     // seconds across the paper
-                // The slowest lane (RESP) needs the longest memory; all three share it.
-                signal.advance(to: now, history: size.width / (6.25 * mm), pattern: ecg, hr: hr, rr: rr)
-                let start = (now / sweep).rounded(.down) * sweep
-                let head = (now - start) * speed
-                let gap: CGFloat = 16
-
-                func trace(from a: CGFloat, to b: CGFloat, began: Double) -> Path {
-                    var path = Path()
-                    var x = a, first = true
-                    while x <= b {
-                        let pt = CGPoint(x: x, y: y(began + x / speed, size.height))
-                        if first { path.move(to: pt); first = false } else { path.addLine(to: pt) }
-                        x += step
-                    }
-                    return path
-                }
-                let style = StrokeStyle(lineWidth: 1.7, lineCap: .round, lineJoin: .round)
-                ctx.stroke(trace(from: 0, to: head, began: start), with: .color(color), style: style)
-                // Start the older part on a whole step so its points never shift.
-                let oldFrom = ((head + gap) / step).rounded(.up) * step
-                if oldFrom < size.width {
-                    ctx.stroke(trace(from: oldFrom, to: size.width, began: start - sweep), with: .color(color.opacity(0.8)), style: style)
-                }
-                let tip = CGPoint(x: head, y: y(now, size.height))
-                ctx.fill(Path(ellipseIn: CGRect(x: tip.x - 2.6, y: tip.y - 2.6, width: 5.2, height: 5.2)), with: .color(color))
-            }
-            .frame(height: height)
+            MonitorTrace(signal: signal, ecg: ecg, hr: hr, rr: rr, color: color, now: now, mmPerSecond: mmPerSecond, step: step, y: y)
+                .frame(height: height)
         }
     }
 
@@ -139,32 +103,5 @@ private struct MonitorLivePill: View {
         .padding(.horizontal, 8).padding(.vertical, 4)
         .background(CX.tomato, in: Capsule())
         .onAppear { withAnimation(.easeInOut(duration: 0.8).repeatForever()) { on = false } }
-    }
-}
-
-/// Millimetre ECG-paper grid: faint 1 mm lines, stronger every 5 mm.
-private struct PaperGrid: View {
-    var color: Color
-    var body: some View {
-        Canvas { ctx, size in
-            let s = mm
-            var minor = Path(), major = Path()
-            var i = 0
-            var x: CGFloat = 0
-            while x <= size.width {
-                if i % 5 == 0 { major.move(to: .init(x: x, y: 0)); major.addLine(to: .init(x: x, y: size.height)) }
-                else { minor.move(to: .init(x: x, y: 0)); minor.addLine(to: .init(x: x, y: size.height)) }
-                x += s; i += 1
-            }
-            i = 0
-            var y: CGFloat = 0
-            while y <= size.height {
-                if i % 5 == 0 { major.move(to: .init(x: 0, y: y)); major.addLine(to: .init(x: size.width, y: y)) }
-                else { minor.move(to: .init(x: 0, y: y)); minor.addLine(to: .init(x: size.width, y: y)) }
-                y += s; i += 1
-            }
-            ctx.stroke(minor, with: .color(color.opacity(0.08)), lineWidth: 0.5)
-            ctx.stroke(major, with: .color(color.opacity(0.20)), lineWidth: 0.8)
-        }
     }
 }

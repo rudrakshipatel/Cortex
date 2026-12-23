@@ -21,7 +21,7 @@ import {
 } from "./patient_state.ts";
 import { type SimEvent, type NewEvent, appendEvent } from "./events.ts";
 import { type CaseTruth, type DeterministicSystems, type PharmOutcome } from "./deterministic.ts";
-import { matchPictured } from "./picture_match.ts";
+import { imageTypeFor, matchPictured } from "./picture_match.ts";
 import { type MedicationOrder, type MedicationEvaluation } from "./pharmacology.ts";
 import { type ModelRouter, type ModelRole, type ModelRequest, type ModelResponse } from "./model_router.ts";
 import { type InvestigationInference, type InvestigationInferenceInput } from "./investigation_engine.ts";
@@ -219,11 +219,13 @@ export class SimulationEngine {
     return { available: true, pending: true, result: stored, readyAtMin: resultedAtMin };
   }
 
-  /** The case's own name for an ordered test that it has a picture of; otherwise the order as typed. */
+  /** The case's own name for an ordered ECG (it must agree with the live monitor) or a test it
+   *  has a picture of; otherwise the order as typed. */
   private caseTestFor(key: string): string {
     const all = this.deps.truth.investigations;
     if (all[key] ?? all[key.trim().toLowerCase()]) return key;
-    return matchPictured(key, Object.keys(all).filter((k) => all[k].imageUrl)) ?? key;
+    return matchPictured(key, Object.keys(all).filter((k) =>
+      all[k].imageUrl || (imageTypeFor(k) === "ecg" && !/^\s*(not |un)(indicated|performed|done|necessary)/i.test(String(all[k].result))))) ?? key;
   }
 
   /** Assemble the context the Investigation Result Engine needs: patient snapshot,

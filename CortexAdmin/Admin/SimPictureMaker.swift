@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// Makes the pictures for simulator results (ECG, X-ray, CT, MRI…) and puts each one on
+/// Makes the pictures for simulator results (X-ray, CT, MRI…) and puts each one on
 /// its investigation. Runs by itself for every case that describes its pictures (see
 /// SimResultImages), one picture at a time, and carries on while the admin moves around.
 @MainActor
@@ -89,7 +89,7 @@ final class SimPictureMaker: ObservableObject {
         } else {
             let patient = (row["intro"] as? [String: Any])?["patient"] as? [String: Any]
             let made = try await sb.makeResultPicture(image, age: patient?["age"], sex: patient?["sex"] as? String)
-            guard let picture = try Self.jpeg(made, note: &image.note) else {
+            guard let picture = Self.jpeg(made) else {
                 throw SupabaseService.SBError.badRequest("The picture couldn't be read. Try again.")
             }
             image.url = try await sb.uploadCaseImage(picture, named: name) + "?v=\(Int(Date().timeIntervalSince1970))"
@@ -101,15 +101,8 @@ final class SimPictureMaker: ObservableObject {
         try await sb.saveSimulatorCaseTruth(id: job.caseId, truth: updated)
     }
 
-    /// The server sends a painted scan, or measurements for an ECG that is drawn here.
-    private static func jpeg(_ made: [String: Any], note: inout String?) throws -> Data? {
-        if let ecg = made["ecg"] as? [String: Any] {
-            guard let spec = ECG12Spec(ecg), let sheet = ECG12LeadSheet.image(spec) else { return nil }
-            note = spec.notDrawn.isEmpty ? nil : "Not shown on the drawing: " + spec.notDrawn.joined(separator: "; ")
-            return UIImage(cgImage: sheet).jpegData(compressionQuality: 0.9)
-        }
-        note = nil
-        return (made["image_base64"] as? String).flatMap { Data(base64Encoded: $0) }.flatMap(UIImage.init(data:))?.jpegData(compressionQuality: 0.88)
+    private static func jpeg(_ made: [String: Any]) -> Data? {
+        (made["image_base64"] as? String).flatMap { Data(base64Encoded: $0) }.flatMap(UIImage.init(data:))?.jpegData(compressionQuality: 0.88)
     }
 }
 
@@ -145,12 +138,12 @@ struct SimPicturesSection: View {
                 }
             }
             if images.isEmpty && fromResults.isEmpty && loadError == nil {
-                Text(row.isEmpty ? "Loading…" : "This case has no ECG or scan results.").font(.footnote).foregroundStyle(.secondary)
+                Text(row.isEmpty ? "Loading…" : "This case has no scan results.").font(.footnote).foregroundStyle(.secondary)
             }
         } header: {
             Text("Result pictures")
         } footer: {
-            Text("Each ECG and scan is pictured from its description and shown to the player with that result. To correct a picture, edit its description under truth → investigation_images and Save: a new one is made. ECGs are drawn to scale, scans are painted by AI. Check every picture before going live.")
+            Text("Each scan is pictured from its description and shown to the player with that result. To correct a picture, edit its description under truth → investigation_images and Save: a new one is made. Pictures are painted by AI. Check every picture before going live.")
         }
         .task(id: maker.made) { await load() }
     }
@@ -171,7 +164,6 @@ struct SimPicturesSection: View {
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 10))
             }
-            if let note = i.note { Label(note, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange) }
             DisclosureGroup("Description") { Text(i.description).font(.footnote).textSelection(.enabled) }.font(.footnote)
             if let why = maker.failed[key] { Text(why).font(.caption).foregroundStyle(.red) }
             if busy {

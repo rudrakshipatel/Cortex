@@ -4,11 +4,12 @@ import Foundation
 // =============================================================================
 // Which picture belongs to which investigation of a simulator case.
 //
-//   truth.investigation_images = [{ investigation, type, description, url, note }]
+//   truth.investigation_images = [{ investigation, type, description, url }]
 //
 // Curion Case Studio writes the description. Curion Admin makes the picture from it,
 // stores it, and writes `url`. It lives in `truth`, which players never receive; the
 // server sends a picture's link only with the result the player has ordered.
+// Scans only: an ECG is read from the live monitor and its written result.
 // type(for:) and isRealResult() mirror packages/case-schema/src/simulator/images.ts
 // in the Case Studio repo: change both together.
 // =============================================================================
@@ -18,21 +19,18 @@ struct SimResultImage: Equatable, Identifiable {
     var type: String
     var description: String
     var url: String?
-    /// Something the admin should know (findings an ECG drawing can't show).
-    var note: String?
     var id: String { investigation }
 
     var dict: [String: Any] {
         var d: [String: Any] = ["investigation": investigation, "type": type, "description": description]
         if let url { d["url"] = url }
-        if let note { d["note"] = note }
         return d
     }
 }
 
 enum SimResultImages {
     static let key = "investigation_images"
-    static let labels = ["ecg": "ECG", "xray": "X-ray", "ct": "CT", "mri": "MRI", "ultrasound": "Ultrasound",
+    static let labels = ["xray": "X-ray", "ct": "CT", "mri": "MRI", "ultrasound": "Ultrasound",
                          "angiogram": "Angiogram", "mammogram": "Mammogram", "nuclear": "Nuclear scan"]
 
     private static func has(_ pattern: String, _ s: String) -> Bool { s.range(of: pattern, options: .regularExpression) != nil }
@@ -42,11 +40,12 @@ enum SimResultImages {
         has(#"biops|aspirat|centesis|\bfna\b|guided|endoscop|colonoscop|\bercp\b"#, name.lowercased())
     }
 
+    static func isECG(_ name: String) -> Bool { has(#"\becg\b|\bekg\b|electrocardio"#, name.lowercased()) }
+
     /// What kind of picture an investigation gives, from its name; nil when it gives none.
     static func type(for name: String) -> String? {
         let n = name.lowercased()
-        if isProcedure(n) { return nil }
-        if has(#"\becg\b|\bekg\b|electrocardio"#, n) { return "ecg" }
+        if isProcedure(n) || isECG(n) { return nil }
         if has(#"mammogra|tomosynthesis"#, n) { return "mammogram" }
         if has(#"\bpet\b|\bspect\b|scintigra|\braiu\b|\bhida\b|\bv/?q\b|bone scan|thyroid scan"#, n) { return "nuclear" }
         if has(#"\bmri\b|\bmra\b|\bmrv\b|\bmrcp\b|magnetic resonance"#, n) { return "mri" }
@@ -69,16 +68,16 @@ enum SimResultImages {
         let results = truth["investigations"] as? [String: Any] ?? [:]
         var out: [SimResultImage] = []
         for d in truth[key] as? [[String: Any]] ?? [] {
-            guard let name = d["investigation"] as? String, results[name] != nil, !out.contains(where: { $0.investigation == name }),
+            guard let name = d["investigation"] as? String, !isECG(name), results[name] != nil, !out.contains(where: { $0.investigation == name }),
                   let text = (d["description"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty,
                   let type = (d["type"] as? String).flatMap({ labels[$0] == nil ? nil : $0 }) ?? type(for: name) else { continue }
             out.append(SimResultImage(investigation: name, type: type, description: text,
-                                      url: (d["url"] as? String).flatMap { $0.isEmpty ? nil : $0 }, note: d["note"] as? String))
+                                      url: (d["url"] as? String).flatMap { $0.isEmpty ? nil : $0 }))
         }
         return out
     }
 
-    /// For cases written before pictures: one from each ECG or scan result the case has
+    /// For cases written before pictures: one from each scan result the case has
     /// no picture for, described by the result itself.
     static func fromResults(in caseObject: [String: Any]) -> [SimResultImage] {
         let have = Set(images(in: caseObject).map(\.investigation))
@@ -141,17 +140,19 @@ enum SimResultImages {
         return t
     }
 
-    /// Imported blueprints: copy each `image_description` onto the converted case.
+    /// Imported blueprints: copy each `image_description`, and what the live monitor's ECG
+    /// shows (`monitor_ecg`, see ECGPattern), onto the converted case.
     static func attach(fromBlueprint blueprint: String, to caseJSON: String) -> String {
         func object(_ s: String) -> [String: Any]? { (try? JSONSerialization.jsonObject(with: Data(s.utf8))) as? [String: Any] }
         guard var c = object(caseJSON), var truth = c["truth"] as? [String: Any],
-              let tests = (object(blueprint)?["investigation_protocol"] as? [String: Any])?["available_investigations"] as? [[String: Any]] else { return caseJSON }
-        for t in tests {
+              let tests = object(blueprint)?["investigation_protocol"] as? [String: Any] else { return caseJSON }
+        if let ecg = tests["monitor_ecg"] as? [String: Any] { truth["monitor_ecg"] = ecg }
+        for t in tests["available_investigations"] as? [[String: Any]] ?? [] {
             guard let name = (t["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), let type = type(for: name),
                   let text = (t["image_description"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { continue }
             truth = assign(SimResultImage(investigation: name, type: type, description: text), to: truth)
         }
-        guard truth[key] != nil else { return caseJSON }
+        guard truth[key] != nil || truth["monitor_ecg"] != nil else { return caseJSON }
         c["truth"] = truth
         return (try? JSONSerialization.data(withJSONObject: c, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]))
             .flatMap { String(data: $0, encoding: .utf8) } ?? caseJSON

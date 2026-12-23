@@ -34,43 +34,51 @@ Deno.test("a different test never borrows a picture", () => {
   assertEquals(matchPictured("CT", ["Head CT", "Chest CT"]), null);
 });
 
+// deno-lint-ignore no-explicit-any
+const engineFor = (raw: Record<string, unknown>, deps: any = {}) => {
+  const truth = caseTruthFromStored({ history: {}, physical_exam: {}, vital_signs: {}, diagnosis: "D", ...raw });
+  return new SimulationEngine({ state: bootstrapPatientState("e", "c", {}, truth), truth, systems: new CaseDrivenSystems(), ...deps } as never);
+};
+
 Deno.test("an order by catalogue name gets the case's result and picture; other orders are untouched", async () => {
-  const make = (url?: string) => {
-    const truth = caseTruthFromStored({
-      history: {}, physical_exam: {}, vital_signs: {}, diagnosis: "D",
-      investigations: { "12-Lead Electrocardiogram": "Written finding.", "Head CT": "Clear." },
-      investigation_images: [{ investigation: "12-Lead Electrocardiogram", type: "ecg", description: "d", ...(url ? { url } : {}) }],
-    });
+  const make = (url?: string, ecg = "Sinus rhythm. ST elevation of 3 mm in V2-V4.") => {
     const asked: string[] = [];
-    const investigationInference = (i: { requestedName: string; key: string }) => {
+    const engine = engineFor({
+      investigations: { "Non-Contrast Head CT Scan": "Written finding.", "12-Lead Electrocardiogram": ecg, "Chest X-Ray": "Clear." },
+      investigation_images: [
+        { investigation: "Non-Contrast Head CT Scan", type: "ct", description: "d", ...(url ? { url } : {}) },
+        { investigation: "12-Lead Electrocardiogram", type: "ecg", description: "d", url: "https://x/ecg.jpg" },
+      ],
+    }, { investigationInference: (i: { requestedName: string; key: string }) => {
       asked.push(i.requestedName);
       return Promise.resolve({ key: i.key, name: i.requestedName, result: "inferred" });
-    };
-    const engine = new SimulationEngine({ state: bootstrapPatientState("e", "c", {}, truth), truth, systems: new CaseDrivenSystems(), investigationInference } as never);
+    } });
     return { engine, asked };
   };
   const { engine, asked } = make("https://x/a.jpg");
-  const ecg = await engine.orderInvestigation("12-lead ECG");
-  assertEquals([ecg.result?.name, ecg.result?.result, ecg.result?.imageUrl], ["12-Lead Electrocardiogram", "Written finding.", "https://x/a.jpg"]);
-  assertEquals((await engine.orderInvestigation("CT Head")).result?.result, "inferred");      // no picture: as before
-  assertEquals(asked, ["CT Head"]);
-  assertEquals(engine.getState().student.investigations.map((i) => i.key), ["12-lead ECG", "CT Head"]); // scoring sees what was ordered
+  const ct = await engine.orderInvestigation("CT Head");
+  assertEquals([ct.result?.name, ct.result?.result, ct.result?.imageUrl], ["Non-Contrast Head CT Scan", "Written finding.", "https://x/a.jpg"]);
+  // The ECG is always the case's own, so it agrees with the monitor; it never has a picture.
+  const ecg = (await engine.orderInvestigation("12-lead ECG")).result!;
+  assertEquals([ecg.result.startsWith("Sinus rhythm."), ecg.imageUrl, ecg.category, ecg.abnormal], [true, undefined, "ecg", true]);
+  assertEquals((await engine.orderInvestigation("Portable CXR")).result?.result, "inferred");   // no picture: as before
+  assertEquals(asked, ["Portable CXR"]);
+  assertEquals(engine.getState().student.investigations.map((i) => i.key), ["CT Head", "12-lead ECG", "Portable CXR"]); // scoring sees what was ordered
 
-  const before = make();                                                                       // picture not made yet: as before
-  assertEquals((await before.engine.orderInvestigation("12-lead ECG")).result?.result, "inferred");
+  const before = make(undefined, "Not indicated in this presentation.");
+  assertEquals((await before.engine.orderInvestigation("CT Head")).result?.result, "inferred"); // picture not made yet
+  assertEquals((await before.engine.orderInvestigation("12-lead ECG")).result?.result, "inferred"); // the case has no ECG
+  const normal = make(undefined, "Normal sinus rhythm, no acute ST-T changes.");
+  assertEquals((await normal.engine.orderInvestigation("12-lead ECG")).result?.abnormal, false);
 });
 
-Deno.test("a test ordered in conversation points to the picture instead of saying the finding", async () => {
-  const say = async (url?: string) => {
-    const truth = caseTruthFromStored({
-      history: {}, physical_exam: {}, vital_signs: {}, diagnosis: "D", investigations: { "ecg": "Written finding." },
-      investigation_images: [{ investigation: "ecg", type: "ecg", description: "d", ...(url ? { url } : {}) }],
-    });
-    const engine = new SimulationEngine({ state: bootstrapPatientState("e", "c", {}, truth), truth, systems: new CaseDrivenSystems() } as never);
+Deno.test("a scan ordered in conversation points to the picture; an ECG says its finding", async () => {
+  const say = async (test: string, url?: string) => {
+    const engine = engineFor({ investigations: { [test]: "Written finding." },
+      investigation_images: [{ investigation: test, type: "ct", description: "d", ...(url ? { url } : {}) }] });
     engine.transitionTo("history"); engine.transitionTo("examination");
-    return await new Orchestrator({ engine, rubric: {}, router: {} } as never).handleText("order an ECG");
+    return await new Orchestrator({ engine, rubric: {}, router: {} } as never).handleText(`order an ${test}`);
   };
-  const pictured = await say("https://x/a.jpg");
-  assertEquals([pictured.intent, pictured.reply?.includes("Written finding"), pictured.reply?.includes("Chart")], ["investigate", false, true]);
-  assertEquals((await say()).reply?.includes("Written finding"), true);
+  const said = (await say("ecg", "https://x/a.jpg"));
+  assertEquals([said.intent, said.reply?.includes("Written finding")], ["investigate", true]);
 });

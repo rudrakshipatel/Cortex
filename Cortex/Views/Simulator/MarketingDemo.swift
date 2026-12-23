@@ -16,10 +16,12 @@ enum MarketingDemo {
     ]
 
     /// AFib by default; `CX_ECG=sinus,72` shows another rhythm and rate on the monitor.
-    /// `CX_ECG_PICTURE=<url>` gives the ECG result a picture, in the order list and the chart.
+    /// `CX_ECG='{"lead":"V3","st_mm":4,"t_wave":"peaked"}'` shows any finding (ECGPattern).
     private static var demoECG: (pattern: [String: Any], hr: Int) {
+        let set = ProcessInfo.processInfo.environment["CX_ECG"] ?? ""
+        if let d = (try? JSONSerialization.jsonObject(with: Data(set.utf8))) as? [String: Any] { return (d, d["hr"] as? Int ?? 90) }
         let parts = (ProcessInfo.processInfo.environment["CX_ECG"] ?? "").split(separator: ",").map(String.init)
-        guard parts.count == 2, let hr = Int(parts[1]) else { return (["rhythm": "afib", "stMm": -1], 148) }
+        guard parts.count == 2, let hr = Int(parts[1]) else { return (["rhythm": "afib", "st_mm": -1], 148) }
         return (["rhythm": parts[0]], hr)
     }
 
@@ -41,8 +43,7 @@ enum MarketingDemo {
                 ["system": "Respiratory", "finding": "Chest clear, no crackles.", "abnormal": false],
             ],
             "investigations": [
-                ["name": "12-Lead ECG", "result": "Irregularly irregular narrow-complex tachycardia, no P waves, rate ~148 bpm. Atrial fibrillation with rapid ventricular response.", "abnormal": true, "critical": true, "category": "Cardiac",
-                 "imageUrl": ProcessInfo.processInfo.environment["CX_ECG_PICTURE"] as Any, "imageType": "ecg"],
+                ["name": "12-Lead ECG", "result": "Irregularly irregular narrow-complex tachycardia, no P waves, rate ~148 bpm. Atrial fibrillation with rapid ventricular response.", "abnormal": true, "critical": true, "category": "ecg"],
                 ["name": "Cardiac Troponin I / High-Sensitivity Troponin", "result": "hs-Troponin I 6 ng/L (normal)", "abnormal": false],
                 ["name": "CBC, Comprehensive Metabolic Panel (BMP/CMP), Magnesium", "result": "Hb 13.4 g/dL · K⁺ 3.4 mmol/L (low) · Mg 0.68 mmol/L (low) · Creatinine normal", "abnormal": true],
                 ["name": "Thyroid Stimulating Hormone (TSH) & Free T4", "result": "TSH 1.9 mIU/L (normal)", "abnormal": false],
@@ -54,7 +55,7 @@ enum MarketingDemo {
             ],
             "differentials": ["Atrial fibrillation with RVR", "Atrial flutter", "SVT"],
             "medications": [],
-            "timeline": ProcessInfo.processInfo.environment["CX_ECG_PICTURE"] == nil ? [] : [
+            "timeline": ProcessInfo.processInfo.environment["CX_SCAN_PICTURE"] == nil ? [] : [
                 ["title": "Ordered 12-Lead ECG", "detail": ""], ["title": "Result: 12-Lead ECG", "detail": "Atrial fibrillation with rapid ventricular response."]],
             "patientConfidence": 78,
         ]
@@ -109,9 +110,6 @@ enum MarketingDemo {
         if let scan = ProcessInfo.processInfo.environment["CX_SCAN_PICTURE"].flatMap(URL.init(string:)), let d = try? Data(contentsOf: scan) {
             s.investigationImages["Chest X-ray"] = d
             s.investigationResults["Chest X-ray"] = "Result"
-        }
-        if ProcessInfo.processInfo.environment["CX_ECG_PICTURE"] != nil {
-            s.investigationResults["12-lead ECG"] = "Result"; s.resultNames["12-lead ECG"] = "12-Lead ECG"
         }
         s.transcript = transcript.prefix(lines).map { SimTranscriptLine(speaker: $0.0, text: $0.1) }
         s.mentorChat = [

@@ -260,6 +260,8 @@ private struct SimCaseEditor: View {
                 }
             }
 
+            SimMonitorECGSection(text: $text)
+
             if let caseId, sb.isAdminSignedIn { SimPicturesSection(caseId: caseId) }
 
             Section {

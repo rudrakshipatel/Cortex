@@ -71,23 +71,21 @@ struct SimChartSheet: View {
         }
     }
 
-    // Imaging: the picture first, the written finding only when asked for. Anything here
-    // without a picture to read (still pending, "Not indicated") shows its text.
+    // Imaging: a scan shows its picture first, the written finding only when asked for. An
+    // ECG, and anything without a picture to read, is written out like the labs.
     private var imagingTab: some View {
         Group {
             if imagingResults.isEmpty { emptyState("No imaging ordered yet.") }
             else {
                 VStack(spacing: 0) {
                     ForEach(imagingResults) { r in
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(r.name).font(Sim.title(15, .bold)).foregroundStyle(Sim.text)
-                            if r.pictureType != nil {
+                        if r.pictureType != nil {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text(r.name).font(Sim.title(15, .bold)).foregroundStyle(Sim.text)
                                 SimPictureResult(store: store, row: r)
-                            } else {
-                                Text(r.pending ? "Not ready yet." : r.value).font(Sim.title(14)).foregroundStyle(Sim.dim)
                             }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 11)
+                            .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 11)
+                        } else { writtenResult(r) }
                         Divider().overlay(Sim.hair)
                     }
                 }
@@ -102,21 +100,28 @@ struct SimChartSheet: View {
             else {
                 VStack(spacing: 0) {
                     ForEach(rows) { r in
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack {
-                                Text(r.name).font(Sim.title(15, .bold)).foregroundStyle(Sim.text)
-                                Spacer()
-                                Text(r.abnormal || r.critical ? "ABNORMAL" : "NORMAL").font(Sim.mono(9, .bold))
-                                    .foregroundStyle(r.critical ? Sim.danger : (r.abnormal ? Sim.warn : Sim.ok))
-                            }
-                            Text(r.value)
-                                .font(Sim.title(14)).foregroundStyle(r.critical ? Sim.danger : (r.abnormal ? Sim.warn : Sim.dim))
-                        }.padding(.vertical, 11)
+                        writtenResult(r)
                         Divider().overlay(Sim.hair)
                     }
                 }
             }
         }
+    }
+
+    private func writtenResult(_ r: SimMonitorRow) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(r.name).font(Sim.title(15, .bold)).foregroundStyle(Sim.text)
+                Spacer()
+                if !r.pending {
+                    Text(r.abnormal || r.critical ? "ABNORMAL" : "NORMAL").font(Sim.mono(9, .bold))
+                        .foregroundStyle(r.critical ? Sim.danger : (r.abnormal ? Sim.warn : Sim.ok))
+                }
+            }
+            Text(r.pending ? "Not ready yet." : r.value)
+                .font(Sim.title(14)).foregroundStyle(r.critical ? Sim.danger : (r.abnormal ? Sim.warn : Sim.dim))
+        }
+        .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 11)
     }
 
     private func listTab(_ title: String, _ rows: [(String, String, Bool, Bool)], empty: String) -> some View {
@@ -154,7 +159,7 @@ struct SimChartSheet: View {
     // MARK: Derived data
     private func classify(_ name: String) -> (cat: String, sub: String) {
         if let it = SIM_ORDER_CATALOG.first(where: { $0.name.lowercased() == name.lowercased() }) { return (it.category, it.sub) }
-        if SimResultImages.type(for: name) != nil { return ("Imaging", "") }
+        if SimResultImages.type(for: name) != nil || SimResultImages.isECG(name) { return ("Imaging", "") }
         let l = name.lowercased()
         if ["culture", "pcr", "swab", "csf", "gram", "serolog"].contains(where: l.contains) { return ("Labs", "Microbiology") }
         return ("Labs", "Chemistry")

@@ -55,7 +55,7 @@ struct SimMonitorRow: Identifiable {
     /// The case's own stored picture of this result, and what kind it is ("ecg", "ct"…).
     var imageURL: URL? = nil
     var imageType: String? = nil
-    /// Set for an ECG or scan: the player reads its picture before the written finding.
+    /// Set for a scan: the player reads its picture before the written finding.
     var pictureType: String? {
         pending ? nil : SimPictureFinding.type(name: name, category: category, imageType: imageURL == nil ? nil : imageType ?? "scan", result: value)
     }

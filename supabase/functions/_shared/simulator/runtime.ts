@@ -22,7 +22,7 @@ import { createPatientState, type PatientState, type VitalSigns, type ExamFindin
 import type { SimEvent } from "./events.ts";
 import type { CaseTruth } from "./deterministic.ts";
 import { extractClinicalScores } from "./scores.ts";
-import { extractEcgPattern } from "./ecg.ts";
+import { ECG_KEY, ecgIsAbnormal, extractEcgPattern } from "./ecg.ts";
 import { resultImages } from "./result_image.ts";
 import { parentHistorian } from "./historian.ts";
 import { caseRubricFromStored, type CaseRubric } from "./scoring.ts";
@@ -446,6 +446,12 @@ export function caseTruthFromStored(raw: Record<string, unknown>): CaseTruth {
   const images = resultImages(raw);
   for (const [key, result] of Object.entries(inv)) {
     investigations[key] = { key, name: key, result: typeof result === "string" ? result : JSON.stringify(result) };
+    // An ECG is written out, never pictured, so it says itself whether it is abnormal.
+    if (ECG_KEY.test(key)) {
+      investigations[key].category = "ecg";
+      investigations[key].abnormal = ecgIsAbnormal(raw, String(result));
+      continue;
+    }
     const image = images.get(key.trim().toLowerCase());
     if (image) { investigations[key].imageUrl = image.url; investigations[key].imageType = image.type; }
   }

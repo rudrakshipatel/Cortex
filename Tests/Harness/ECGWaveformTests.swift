@@ -18,14 +18,16 @@ func runECGWaveformTests() {
     suite("ECG: reading what the server sends") {
         check(ECGPattern(nil) == ECGPattern(), "nothing sent = normal sinus")
         check(ECGPattern(["rhythm": "something new"]).rhythm == .sinus, "unknown rhythm = sinus")
-        let p = ECGPattern(["rhythm": "sinus", "prMs": 230, "stMm": -1.5, "tWave": "flat", "lowVoltage": true])
-        check(p.prMs == 230 && p.stMm == -1.5 && p.tWave == .flat && p.lowVoltage, "every detail read")
+        let p = ECGPattern(["lead": "V3", "rhythm": "sinus", "pr_ms": 230, "st_mm": -1.5, "t_wave": "flat", "signs": ["low_voltage", "new"]])
+        check(p.prMs == 230 && p.stMm == -1.5 && p.tWave == .flat && p.signs == [.lowVoltage] && p.lead == "V3", "every detail read")
+        check(ECGPattern(p.dict) == p && ECGPattern(ECGPattern().dict) == ECGPattern(), "saved and read back the same")
+        check(ECGPattern(["lead": "V9"]).lead == "II", "unknown lead = II")
         check(ECGPattern(["rhythm": "complete_block"]).rhythm == .completeBlock, "complete block")
-        check(ECGPattern(["stMm": 99]).stMm == 4, "impossible values are limited")
+        check(ECGPattern(["st_mm": 99]).stMm == 6, "impossible values are limited")
     }
 
     suite("ECG: rate matches the monitor") {
-        for r in [ECGPattern.Rhythm.sinus, .afib, .flutter, .svt, .vt, .mobitz1, .mobitz2, .completeBlock] {
+        for r in ECGPattern.Rhythm.allCases {
             for hr in [45.0, 78, 154] {
                 let s = signal(ECGPattern(rhythm: r), hr: hr, seconds: 120)
                 let shown = 60 / mean(gaps(s))
@@ -58,8 +60,8 @@ func runECGWaveformTests() {
         var p = ECGPattern(); p.stMm = -1.5
         check(abs(level(signal(p, hr: 96), 0.08) - level(base, 0.08) + 0.15) < 0.04, "ST depression is 1.5 mm")
         p = ECGPattern(); p.stMm = 2
-        check(abs(level(signal(p, hr: 96), 0.10) - level(base, 0.10) - 0.2) < 0.04, "ST elevation is 2 mm")
-        p = ECGPattern(); p.lowVoltage = true
+        check(abs(level(signal(p, hr: 96), 0.055) - level(base, 0.055) - 0.2) < 0.04, "ST elevation is 2 mm")
+        p = ECGPattern(); p.signs = [.lowVoltage]
         check(level(signal(p, hr: 54), 0) < 0.5, "low voltage: QRS under 5 mm")
         p = ECGPattern(); p.prMs = 230
         let long = signal(p, hr: 108)
@@ -70,6 +72,53 @@ func runECGWaveformTests() {
         check(Double(chb.pWaves.count) > 1.6 * Double(chb.beats.count), "complete block: more P waves than beats")
         let w = signal(ECGPattern(rhythm: .mobitz1), hr: 60)
         check(abs(Double(w.pWaves.count) / Double(w.beats.count) - 4.0 / 3) < 0.08, "Wenckebach drops one beat in four")
+    }
+
+    suite("ECG: every lead") {
+        func strip(_ lead: String, _ p: ECGPattern = ECGPattern()) -> MonitorSignal { var q = p; q.lead = lead; return signal(q, hr: 75, seconds: 20) }
+        func qrs(_ s: MonitorSignal) -> (min: Double, max: Double) { let v = (-40...60).map { level(s, Double($0) / 1000) }; return (v.min()!, v.max()!) }
+        let normal = Dictionary(uniqueKeysWithValues: ECGPattern.leads.map { ($0, strip($0)) })
+        // Einthoven and Goldberger hold at every moment.
+        let times = (0..<800).map { 999 - Double($0) * 0.01 }
+        func worst(_ p: ECGPattern) -> Double {
+            let s = Dictionary(uniqueKeysWithValues: ECGPattern.leads.prefix(6).map { ($0, strip($0, p)) })
+            return times.map { t in let v = { (l: String) in s[l]!.ecg(at: t) - 0.015 * (s[l]!.resp(at: t) - 0.5) }
+                return max(abs(v("I") + v("III") - v("II")), abs(v("aVR") + v("aVL") + v("aVF"))) }.max()!
+        }
+        for sign in [ECGPattern.Sign.lbbb, .rbbb, .lvh, .rvh] { var p = ECGPattern(); p.signs = [sign]; check(worst(p) < 1e-9, "\(sign): limb leads agree") }
+        check(worst(ECGPattern()) < 1e-9, "normal: limb leads agree with each other")
+        let v1 = qrs(normal["V1"]!), v5 = qrs(normal["V5"]!), avr = qrs(normal["aVR"]!)
+        check(-v1.min > v1.max && v5.max > -v5.min && -avr.min > avr.max, "S in V1, R in V5, aVR upside down")
+
+        // Each finding, where a student looks for it.
+        func with(_ change: (inout ECGPattern) -> Void) -> ECGPattern { var p = ECGPattern(); change(&p); return p }
+        func tWave(_ s: MonitorSignal) -> (min: Double, max: Double) { let v = (18...42).map { level(s, Double($0) / 100) }; return (v.min()!, v.max()!) }
+        for lead in ECGPattern.leads {
+            let up = level(strip(lead, with { $0.stMm = 4 }), 0.055) - level(normal[lead]!, 0.055)
+            check(abs(up - 0.4) < 0.06, "4 mm ST elevation in \(lead) (\(up))")
+            check(tWave(strip(lead, with { $0.tWave = .inverted })).min < -0.2, "inverted T in \(lead)")
+            check(tWave(strip(lead, with { $0.tWave = .peaked })).max > 0.55, "peaked T in \(lead)")
+            check(qrs(strip(lead, with { $0.signs = [.qWaves] })).min < -0.25, "Q wave in \(lead)")
+        }
+        let r = qrs(strip("V1", with { $0.signs = [.rbbb] })), l = qrs(strip("V6", with { $0.signs = [.lbbb] }))
+        check(r.max > 0.7 && l.max > 0.7 && l.min > -0.1, "bundle branch blocks")
+        check(-qrs(strip("V1", with { $0.signs = [.lvh] })).min + qrs(strip("V5", with { $0.signs = [.lvh] })).max >= 3.5, "LVH meets the voltage criterion")
+        check(qrs(strip("V1", with { $0.signs = [.rvh] })).max > 0.7, "RVH: tall R in V1")
+        check(strip("II", with { $0.signs = [.uWave] }).beats.count > 5 && level(strip("II", with { $0.signs = [.uWave] }), 0.40) > level(normal["II"]!, 0.40) + 0.06, "U wave after the T")
+        check(level(strip("II", with { $0.signs = [.deltaWave] }), -0.045) > level(normal["II"]!, -0.045) + 0.1, "delta wave")
+        let ectopic = strip("II", with { $0.signs = [.ectopicBeats] })
+        check(ectopic.beats.contains(where: \.ectopic) && ectopic.beats.filter { !$0.ectopic }.count > 2 * ectopic.beats.filter(\.ectopic).count, "occasional ectopic beats")
+
+        // Everything fits on the paper that is drawn for it.
+        for lead in ECGPattern.leads {
+            for p in [with { _ in }, with { $0.stMm = 6 }, with { $0.stMm = -5 }, with { $0.signs = [.lvh]; $0.stMm = 3 }, with { $0.signs = [.lbbb] },
+                      ECGPattern(rhythm: .vt), ECGPattern(rhythm: .torsades), ECGPattern(rhythm: .vf), ECGPattern(rhythm: .paced)] {
+                var q = p; q.lead = lead
+                let f = q.frame, s = strip(lead, p), v = times.map { s.ecg(at: $0) }
+                check(v.max()! < f.top + 0.05 && -v.min()! < f.bottom + 0.05 && (f.top + f.bottom) * f.gain <= 30, "\(lead) \(p.dict) fits (\(f))")
+            }
+        }
+        check(ECGPattern().frame == .init(top: 1.35, bottom: 0.45, gain: 10), "a normal lead II keeps its usual paper")
     }
 
     suite("ECG: what is drawn never changes") {

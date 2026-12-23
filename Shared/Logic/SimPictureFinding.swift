@@ -1,16 +1,18 @@
 import Foundation
 
-/// An ECG or scan is read from its picture first; its written finding stays hidden until
-/// the player taps "Reveal findings".
+/// A scan is read from its picture first; its written finding stays hidden until the player
+/// taps "Reveal findings". An ECG gives its written finding straight away: its trace is on
+/// the live monitor.
 enum SimPictureFinding {
-    /// What kind of picture a result is read from ("ecg", "ct"…); nil for bloods and other
+    /// What kind of picture a result is read from ("xray", "ct"…); nil for bloods and other
     /// written results, and when there is nothing to picture ("Not indicated").
     static func type(name: String, category: String?, imageType: String? = nil, result: String) -> String? {
-        if let imageType { return imageType }
         let c = category?.lowercased() ?? ""
+        if c == "ecg" || SimResultImages.isECG(name) { return nil }
+        if let imageType { return imageType }
         guard !["bloods", "urine", "micro"].contains(c), SimResultImages.isRealResult(result), !SimResultImages.isProcedure(name) else { return nil }
         if let t = SimResultImages.type(for: name) { return t }
-        if ["ecg", "xray", "ct", "mri", "ultrasound"].contains(c) { return c }
+        if ["xray", "ct", "mri", "ultrasound"].contains(c) { return c }
         let other = #"\bscans?\b|fluorosc|gastrografin|contrast (swallow|meal|enema)|urogra|cystogra|hysterosalpingogra"#
         return name.lowercased().range(of: other, options: .regularExpression) == nil ? nil : "scan"
     }

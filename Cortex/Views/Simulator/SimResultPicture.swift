@@ -1,13 +1,12 @@
 import SwiftUI
 import UIKit
 
-/// An ECG or scan result: the picture alone first, so the player reads it themselves.
+/// A scan result: the picture alone first, so the player reads it themselves.
 /// "Reveal findings", at the bottom right under it, then shows the written finding.
 struct SimPictureResult: View {
     @ObservedObject var store: SimulatorStore
     let row: SimMonitorRow
 
-    private var isECG: Bool { row.pictureType == "ecg" }
     private var revealed: Bool { store.revealedFindings.contains(row.name) }
 
     var body: some View {
@@ -15,7 +14,7 @@ struct SimPictureResult: View {
             picture
             HStack(alignment: .center, spacing: 12) {
                 if row.imageURL != nil || store.investigationImages[row.name] != nil {
-                    Text(isECG ? "Illustration, not a real tracing" : "AI illustration, not a real scan")
+                    Text("AI illustration, not a real scan")
                         .font(Sim.mono(9)).foregroundStyle(Sim.faint)
                 }
                 Spacer(minLength: 0)
@@ -39,9 +38,6 @@ struct SimPictureResult: View {
             SimStoredPicture(url: url, name: row.name)
         } else if let image = store.investigationImages[row.name].flatMap(UIImage.init(data:)) {
             SimPicture(image: image, name: row.name)
-        } else if isECG {
-            // An image model can't draw a true 12-lead ECG: only Curion Admin makes one.
-            SimPictureBox { Label("There's no picture of this ECG yet.", systemImage: "waveform.path.ecg") }
         } else if store.imageFailed.contains(row.name) {
             Button { store.imageFailed.remove(row.name) } label: {
                 SimPictureBox { Label("Couldn't make the picture. Tap to try again.", systemImage: "arrow.clockwise") }
