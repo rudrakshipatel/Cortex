@@ -776,6 +776,57 @@ final class SupabaseService: ObservableObject {
         return "\(SupabaseConfig.url)/storage/v1/object/public/\(Self.caseImageBucket)/\(name)"
     }
 
+    // MARK: - Simulator result pictures (admin; see SimPictureMaker)
+
+    /// Store a result picture under a fixed name (replacing it) and return its public URL.
+    func uploadCaseImage(_ jpeg: Data, named name: String) async throws -> String {
+        guard isAdminSignedIn else { throw SBError.notSignedIn }
+        _ = try await send(method: "POST", path: "storage/v1/object/\(Self.caseImageBucket)/\(name)", body: jpeg, admin: true,
+                           extraHeaders: ["Content-Type": "image/jpeg", "x-upsert": "true"])
+        return "\(SupabaseConfig.url)/storage/v1/object/public/\(Self.caseImageBucket)/\(name)"
+    }
+
+    /// The public URL of a stored picture, or nil when there is none.
+    func existingCaseImage(named name: String) async -> String? {
+        let link = "\(SupabaseConfig.url)/storage/v1/object/public/\(Self.caseImageBucket)/\(name)"
+        guard isConfigured, let url = URL(string: link) else { return nil }
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+        req.httpMethod = "HEAD"
+        guard let (_, resp) = try? await Self.http.data(for: req), (resp as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        return link
+    }
+
+    /// Ask the server for one picture: `image_base64` for a scan, or `ecg` measurements to draw.
+    func makeResultPicture(_ i: SimResultImage, age: Any?, sex: String?) async throws -> [String: Any] {
+        guard isAdminSignedIn else { throw SBError.notSignedIn }
+        var args: [String: Any] = ["type": i.type, "name": i.investigation, "description": i.description]
+        if let age = age as? NSNumber { args["age"] = age }
+        if let sex { args["sex"] = sex.lowercased() }
+        do {
+            let (data, _) = try await send(method: "POST", path: "functions/v1/sim-case-image",
+                                           body: try JSONSerialization.data(withJSONObject: args), admin: true, timeout: 150)
+            guard let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw SBError.badJSON }
+            return o
+        } catch let SBError.http(code, msg) where code != 404 {
+            let o = try? JSONSerialization.jsonObject(with: Data(msg.utf8)) as? [String: Any]
+            throw SBError.badRequest(o?["error"] as? String ?? "The picture couldn't be made. Try again.")
+        }
+    }
+
+    /// One simulator case as it is on the server now.
+    func fetchSimulatorCaseAdmin(id: String) async throws -> [String: Any]? {
+        guard isAdminSignedIn else { throw SBError.notSignedIn }
+        let (data, _) = try await send(method: "GET", path: "rest/v1/simulator_cases?select=slug,is_published,intro,truth&id=eq.\(id)", admin: true)
+        return (try JSONSerialization.jsonObject(with: data) as? [[String: Any]])?.first
+    }
+
+    func saveSimulatorCaseTruth(id: String, truth: [String: Any]) async throws {
+        guard isAdminSignedIn else { throw SBError.notSignedIn }
+        _ = try await send(method: "PATCH", path: "rest/v1/simulator_cases?id=eq.\(id)",
+                           body: try JSONSerialization.data(withJSONObject: ["truth": truth]), admin: true,
+                           extraHeaders: ["Prefer": "return=minimal"])
+    }
+
     /// Upload a guideline PDF and return its public URL — stored on a simulator
     /// case's `intro.guidelines` so it opens from the debrief. Admin-only; reuses
     /// the public case-images bucket (anyone reads, only admins write).
@@ -993,6 +1044,15 @@ final class SupabaseService: ObservableObject {
             }
             clean.append(row)
         }
+        // The JSON being saved may be older than the pictures made since it was opened.
+        let existing = try await existingRows(table: "simulator_cases", select: "slug,truth",
+                                              slugs: clean.compactMap { $0["slug"] as? String })
+        for i in clean.indices {
+            if let truth = clean[i]["truth"] as? [String: Any],
+               let saved = existing[(clean[i]["slug"] as? String)?.trimmed ?? ""]?["truth"] as? [String: Any] {
+                clean[i]["truth"] = SimResultImages.keepingPictures(of: saved, in: truth)
+            }
+        }
         let body = try JSONSerialization.data(withJSONObject: clean)
         // Upsert on the `slug` unique column (not the primary key) so re-saving an
         // existing case UPDATES it in place instead of hitting a duplicate-slug 409.
@@ -1000,6 +1060,17 @@ final class SupabaseService: ObservableObject {
                            extraHeaders: ["Prefer": "resolution=merge-duplicates,return=minimal",
                                           "Content-Type": "application/json"])
         return clean.count
+    }
+
+    /// Rows already saved under these slugs, keyed by slug (admin read).
+    func existingRows(table: String, select: String, slugs: [String]) async throws -> [String: [String: Any]] {
+        let list = slugs.map { $0.trimmed }.filter { !$0.isEmpty }
+        guard !list.isEmpty else { return [:] }
+        let quoted = list.map { "\"" + $0.replacingOccurrences(of: "\"", with: "") + "\"" }.joined(separator: ",")
+        let filter = "(\(quoted))".addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
+        let (data, _) = try await send(method: "GET", path: "rest/v1/\(table)?select=\(select)&slug=in.\(filter)", admin: true)
+        let rows = (try? JSONSerialization.jsonObject(with: data) as? [[String: Any]]) ?? []
+        return Dictionary(rows.compactMap { r in (r["slug"] as? String).map { ($0, r) } }, uniquingKeysWith: { a, _ in a })
     }
 
     /// True when the case title contains a significant word from the diagnosis, so

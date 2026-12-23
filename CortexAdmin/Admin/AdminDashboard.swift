@@ -6,6 +6,7 @@ struct AdminDashboard: View {
     @EnvironmentObject var store: ContentStore
     @EnvironmentObject var sb: SupabaseService
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
 
     private var cloudFooter: String {
         guard sb.isConfigured else { return "Connect a backend to publish to all users." }
@@ -72,6 +73,10 @@ struct AdminDashboard: View {
             }
         }
         .tint(CX.orange)
+        // A case sent from Curion Case Studio gets its result pictures without being opened.
+        .task(id: "\(sb.isAdminSignedIn) \(scenePhase == .active)") {
+            if sb.isAdminSignedIn, scenePhase == .active { await SimPictureMaker.shared.check() }
+        }
     }
 
     private func createLink<D: View>(_ title: String, _ icon: String, _ color: Color,

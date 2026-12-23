@@ -66,6 +66,10 @@ final class SimulatorStore: ObservableObject {
     @Published var micOn = false
     @Published var examResults: [String: String] = [:]        // system → findings
     @Published var investigationResults: [String: String] = [:] // key → result
+    /// Ordered test → what the case calls that result ("12-lead ECG" → "12-Lead Electrocardiogram").
+    @Published var resultNames: [String: String] = [:]
+    /// Results with a picture show only the picture until the player asks for the written finding.
+    @Published var revealedFindings: Set<String> = []
     @Published var diagnosisChoice: String?
     @Published var diagnosisCorrect: Bool?
     @Published var treatmentChoice: String?
@@ -269,6 +273,7 @@ final class SimulatorStore: ObservableObject {
                     estMinutes: c.estMinutes, slug: c.slug)
         } ?? c
         transcript = []; examResults = [:]; investigationResults = [:]
+        resultNames = [:]; revealedFindings = []
         diagnosisChoice = nil; diagnosisCorrect = nil; treatmentChoice = nil
         referredSpecialties = []; transferDestination = nil
         score = nil; debriefText = nil; debrief = nil; xpAwarded = false; mentorChat = []
@@ -304,6 +309,7 @@ final class SimulatorStore: ObservableObject {
         referredSpecialties = []; transferDestination = nil
         score = nil; debriefText = nil; debrief = nil; xpAwarded = false; mentorChat = []
         examResults = [:]; investigationResults = [:]
+        resultNames = [:]; revealedFindings = []
         resetRequestState()
         encounterStartedAt = Date()
         simEvent("simulation_resumed", ["phase": phase.rawValue])
@@ -972,7 +978,20 @@ final class SimulatorStore: ObservableObject {
         busy = true; defer { busy = false }
         if let resp = await turn(["action": ["type": "investigate", "key": key]]) {
             investigationResults[key] = (resp["reply"] as? String) ?? "Result pending."
+            resultNames[key] = SimPictureFinding.resultName(resp)
         }
+    }
+
+    /// The result of an ordered test, when the case has a picture of it.
+    func pictureResult(for key: String) -> SimMonitorRow? {
+        guard investigationResults[key] != nil else { return nil }
+        let name = resultNames[key] ?? key
+        return monitor?.investigations.first { $0.name == name && $0.imageURL != nil }
+    }
+
+    /// Pictured results whose written finding the player hasn't asked for yet.
+    var hiddenFindings: Set<String> {
+        Set((monitor?.investigations ?? []).filter { $0.imageURL != nil }.map(\.name)).subtracting(revealedFindings)
     }
 
     /// Fetch (once, cached) an illustrative image for an imaging result. `prompt`
@@ -1004,6 +1023,7 @@ final class SimulatorStore: ObservableObject {
                 for r in results where batch.contains(r.key) {
                     investigationResults[r.key] = r.reply ?? "Result pending."
                 }
+                resultNames.merge(SimPictureFinding.resultNames(resp)) { $1 }
                 continue
             }
             // The request failed → stop (re-ordering blind could order twice).
@@ -1012,6 +1032,7 @@ final class SimulatorStore: ObservableObject {
             for k in batch where investigationResults[k] == nil {
                 if let resp = await turn(["action": ["type": "investigate", "key": k]]) {
                     investigationResults[k] = (resp["reply"] as? String) ?? "Result pending."
+                    resultNames[k] = SimPictureFinding.resultName(resp)
                 } else if lastErrorWasFinal || encounterEnded || lastServerError?.userMessage != nil {
                     return
                 }

@@ -21,6 +21,7 @@ import {
 } from "./patient_state.ts";
 import { type SimEvent, type NewEvent, appendEvent } from "./events.ts";
 import { type CaseTruth, type DeterministicSystems, type PharmOutcome } from "./deterministic.ts";
+import { matchPictured } from "./picture_match.ts";
 import { type MedicationOrder, type MedicationEvaluation } from "./pharmacology.ts";
 import { type ModelRouter, type ModelRole, type ModelRequest, type ModelResponse } from "./model_router.ts";
 import { type InvestigationInference, type InvestigationInferenceInput } from "./investigation_engine.ts";
@@ -155,7 +156,7 @@ export class SimulationEngine {
     if (!infer) return;
     for (const key of keys) {
       const norm = key.trim().toLowerCase();
-      const authored = !!(this.deps.truth.investigations[key] ?? this.deps.truth.investigations[norm]);
+      const authored = !!(this.deps.truth.investigations[this.caseTestFor(key)] ?? this.deps.truth.investigations[norm]);
       if (authored || this.prefetched.has(norm)
           || this.state.investigationResults.some((r) => r.key === norm || r.key === key)) continue;
       this.prefetched.set(norm, infer(this.buildInvestigationInput(key)).catch(() => null));
@@ -170,10 +171,12 @@ export class SimulationEngine {
     // Authored results always win. If the case didn't author this test and an
     // Investigation Result Engine is wired, infer it from the scenario+guidelines;
     // otherwise fall back to the deterministic catalog ("unremarkable"/unavailable).
-    const norm = key.trim().toLowerCase();
-    const authored = !!(this.deps.truth.investigations[key] ?? this.deps.truth.investigations[norm]);
+    // A test the case has a picture of is the case's own test, whatever the catalogue calls it.
+    const test = this.caseTestFor(key);
+    const norm = test.trim().toLowerCase();
+    const authored = !!(this.deps.truth.investigations[test] ?? this.deps.truth.investigations[norm]);
     let result = authored
-      ? this.deps.systems.resolveInvestigation(this.state, this.deps.truth, key).result
+      ? this.deps.systems.resolveInvestigation(this.state, this.deps.truth, test).result
       : undefined;
 
     if (!result && !authored && this.deps.investigationInference) {
@@ -185,7 +188,7 @@ export class SimulationEngine {
     }
 
     if (!result) {
-      const lookup = this.deps.systems.resolveInvestigation(this.state, this.deps.truth, key);
+      const lookup = this.deps.systems.resolveInvestigation(this.state, this.deps.truth, test);
       if (!lookup.available || !lookup.result) {
         this.log({ atMin: at, actor: "engine", type: "system.note", data: { key, unavailable: true, reason: lookup.reason } });
         return { available: false, pending: false, reason: lookup.reason };
@@ -214,6 +217,13 @@ export class SimulationEngine {
     }
     this.log({ atMin: at, actor: "engine", type: "system.note", data: { key: stored.key, orderedPending: true, readyAtMin: resultedAtMin } });
     return { available: true, pending: true, result: stored, readyAtMin: resultedAtMin };
+  }
+
+  /** The case's own name for an ordered test that it has a picture of; otherwise the order as typed. */
+  private caseTestFor(key: string): string {
+    const all = this.deps.truth.investigations;
+    if (all[key] ?? all[key.trim().toLowerCase()]) return key;
+    return matchPictured(key, Object.keys(all).filter((k) => all[k].imageUrl)) ?? key;
   }
 
   /** Assemble the context the Investigation Result Engine needs: patient snapshot,

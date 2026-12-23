@@ -113,6 +113,8 @@ export interface InvestigationResult {
   imageRequired?: boolean;          // true → an illustrative image should be rendered
   imageGenerationPrompt?: string;   // structured prompt for the image-generation service
   inferred?: boolean;               // true → produced by the engine, not authored
+  imageUrl?: string;                // the case's stored picture of this result (made in Curion Admin)
+  imageType?: string;               // ecg | xray | ct | mri | ultrasound | … (with imageUrl)
 }
 
 export interface Differential {

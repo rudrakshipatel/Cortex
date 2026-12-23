@@ -23,6 +23,7 @@ import type { SimEvent } from "./events.ts";
 import type { CaseTruth } from "./deterministic.ts";
 import { extractClinicalScores } from "./scores.ts";
 import { extractEcgPattern } from "./ecg.ts";
+import { resultImages } from "./result_image.ts";
 import { parentHistorian } from "./historian.ts";
 import { caseRubricFromStored, type CaseRubric } from "./scoring.ts";
 
@@ -442,8 +443,11 @@ export function caseTruthFromStored(raw: Record<string, unknown>): CaseTruth {
 
   const investigations: Record<string, InvestigationResult> = {};
   const inv = (raw.investigations as Record<string, unknown>) ?? {};
+  const images = resultImages(raw);
   for (const [key, result] of Object.entries(inv)) {
     investigations[key] = { key, name: key, result: typeof result === "string" ? result : JSON.stringify(result) };
+    const image = images.get(key.trim().toLowerCase());
+    if (image) { investigations[key].imageUrl = image.url; investigations[key].imageType = image.type; }
   }
 
   const baseline = parseVitals((raw.vital_signs as Record<string, unknown>) ?? {});

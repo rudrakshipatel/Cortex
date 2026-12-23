@@ -304,6 +304,8 @@ struct SimOrderView: View {
         if it.isDrug {
             NavigationLink { SimTreatView(store: store, presetDrug: it.name) } label: { rowBody(it, tone: tone, trailing: .drug) }
                 .buttonStyle(.plain)
+        } else if let result = store.pictureResult(for: it.key) {
+            rowBody(it, tone: tone, trailing: .ordered, picture: result)
         } else {
             let ordered = store.investigationResults[it.key] != nil
             Button {
@@ -316,27 +318,30 @@ struct SimOrderView: View {
 
     private enum Trailing { case unchecked, checked, ordered, drug }
     /// A colour-outlined order card (tone rotates down the list).
-    private func rowBody(_ it: SimOrderItem, tone t: CXTone, trailing: Trailing) -> some View {
-        HStack(spacing: 12) {
-            Group {
-                switch trailing {
-                case .unchecked: Image(systemName: "square").foregroundStyle(t.deep)
-                case .checked:   Image(systemName: "checkmark.square.fill").foregroundStyle(t.fill)
-                case .ordered:   Image(systemName: "checkmark.circle.fill").foregroundStyle(Sim.ok)
-                case .drug:      Image(systemName: "pills.fill").foregroundStyle(t.deep)
+    private func rowBody(_ it: SimOrderItem, tone t: CXTone, trailing: Trailing, picture: SimMonitorRow? = nil) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 12) {
+                Group {
+                    switch trailing {
+                    case .unchecked: Image(systemName: "square").foregroundStyle(t.deep)
+                    case .checked:   Image(systemName: "checkmark.square.fill").foregroundStyle(t.fill)
+                    case .ordered:   Image(systemName: "checkmark.circle.fill").foregroundStyle(Sim.ok)
+                    case .drug:      Image(systemName: "pills.fill").foregroundStyle(t.deep)
+                    }
                 }
+                .font(.system(size: 21))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(it.name).font(.system(size: 16, weight: .semibold)).foregroundStyle(CX.ink)
+                    Text(picture != nil ? "Done. What does it show?" : store.investigationResults[it.key] ?? it.subtitle)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(store.investigationResults[it.key] != nil ? CX.ink.opacity(0.8) : t.deep)
+                        .lineLimit(2)
+                }
+                Spacer(minLength: 6)
+                if it.isDrug { Image(systemName: "chevron.right").font(.system(size: 12, weight: .bold)).foregroundStyle(t.deep) }
+                else { Text(String(repeating: "$", count: it.cost)).font(.system(size: 13, weight: .bold)).foregroundStyle(t.deep) }
             }
-            .font(.system(size: 21))
-            VStack(alignment: .leading, spacing: 2) {
-                Text(it.name).font(.system(size: 16, weight: .semibold)).foregroundStyle(CX.ink)
-                Text(store.investigationResults[it.key] ?? it.subtitle)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(store.investigationResults[it.key] != nil ? CX.ink.opacity(0.8) : t.deep)
-                    .lineLimit(2)
-            }
-            Spacer(minLength: 6)
-            if it.isDrug { Image(systemName: "chevron.right").font(.system(size: 12, weight: .bold)).foregroundStyle(t.deep) }
-            else { Text(String(repeating: "$", count: it.cost)).font(.system(size: 13, weight: .bold)).foregroundStyle(t.deep) }
+            if let picture { SimPictureResult(store: store, row: picture) }
         }
         .padding(.horizontal, 14).padding(.vertical, 12)
         .simOutlinedCard(t, corner: 18)

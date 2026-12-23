@@ -83,7 +83,7 @@ export interface MonitorSnapshot {
   timeElapsedMin: number;
   status: EncounterStatus;
   examFindings: { system: string; finding: string; abnormal?: boolean }[];
-  investigations: { name: string; result: string; abnormal?: boolean; critical?: boolean; pending?: boolean; etaMin?: number; category?: string; imageRequired?: boolean; imageGenerationPrompt?: string }[];
+  investigations: { name: string; result: string; abnormal?: boolean; critical?: boolean; pending?: boolean; etaMin?: number; category?: string; imageRequired?: boolean; imageGenerationPrompt?: string; imageUrl?: string; imageType?: string }[];
   differentials: string[];
   medications: string[];
   referrals: { specialties: string[]; note?: string }[];
@@ -140,6 +140,8 @@ export class Orchestrator {
         category: typeof r.category === "string" ? r.category : undefined,
         imageRequired: r.imageRequired,
         imageGenerationPrompt: r.imageGenerationPrompt,
+        imageUrl: r.imageUrl,
+        imageType: r.imageType,
       })),
       differentials: s.differentials.map((d) => d.name),
       medications: s.medications.map((m) => m.name),
@@ -496,7 +498,11 @@ export class Orchestrator {
     switch (intent.action) {
       case "ask_patient":   return this.askPatient(intent.text);
       case "examine":       return this.examine(intent.system, intent.technique);
-      case "investigate":   return this.investigate(intent.key);
+      case "investigate": {
+        // Asked for in conversation: the player reads the picture first, so don't say the finding.
+        const res = await this.investigate(intent.key), r = res.investigation?.result;
+        return r?.imageUrl ? { ...res, reply: `${r.name} is done. You can look at it in the Chart, under Imaging.` } : res;
+      }
       case "differential":  return this.differential(intent.name);
       case "diagnose":      return this.diagnose(intent.name);
       case "treat":         return this.treat(intent.order);

@@ -52,6 +52,9 @@ struct SimMonitorRow: Identifiable {
     var category: String? = nil
     var imageRequired: Bool = false
     var imagePrompt: String? = nil
+    /// The case's own stored picture of this result, and what kind it is ("ecg", "ct"…).
+    var imageURL: URL? = nil
+    var imageType: String? = nil
 }
 
 struct SimTimelineEntry: Identifiable {
@@ -107,7 +110,9 @@ struct SimMonitor {
                           etaMin: SimVitals.int($0["etaMin"]),
                           category: $0["category"] as? String,
                           imageRequired: $0["imageRequired"] as? Bool ?? false,
-                          imagePrompt: $0["imageGenerationPrompt"] as? String)
+                          imagePrompt: $0["imageGenerationPrompt"] as? String,
+                          imageURL: ($0["imageUrl"] as? String).flatMap(URL.init(string:)),
+                          imageType: $0["imageType"] as? String)
         }
         differentials = d["differentials"] as? [String] ?? []
         medications = d["medications"] as? [String] ?? []

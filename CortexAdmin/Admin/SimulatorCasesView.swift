@@ -27,6 +27,7 @@ enum SimAdminSpecialty {
 
 struct SimulatorCasesView: View {
     @EnvironmentObject var sb: SupabaseService
+    @ObservedObject private var pictures = SimPictureMaker.shared
     @State private var rows: [SupabaseService.AdminSimCaseRow] = []
     @State private var loading = false
     @State private var error: String?
@@ -39,6 +40,9 @@ struct SimulatorCasesView: View {
             }
             if !sb.isAdminSignedIn {
                 Section { Text("Sign in under Cloud sync to author simulator cases.").foregroundStyle(.secondary) }
+            }
+            if let stopped = pictures.stopped {
+                Section { Text(stopped).font(.footnote).foregroundStyle(.red) }
             }
 
             Section {
@@ -91,6 +95,7 @@ struct SimulatorCasesView: View {
         .overlay { if loading && rows.isEmpty { ProgressView() } }
         .refreshable { await load() }
         .onAppear { reload() }
+        .onChange(of: pictures.made) { reload() }
     }
 
     /// The one simulator case that's free for non-Pro players (see
@@ -112,6 +117,12 @@ struct SimulatorCasesView: View {
                     }
                 }
                 Text("\(row.slug) · \(row.difficulty)").font(.caption).foregroundStyle(.secondary)
+                let making = pictures.isWorking(on: row.id), failed = pictures.failures(on: row.id)
+                if making > 0 {
+                    Label("Making \(making) picture\(making == 1 ? "" : "s")…", systemImage: "photo").font(.caption).foregroundStyle(CX.teal)
+                } else if failed > 0 {
+                    Label("\(failed) picture\(failed == 1 ? "" : "s") failed", systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.red)
+                }
             }
             Spacer()
             if busyId == row.id {
@@ -142,6 +153,7 @@ struct SimulatorCasesView: View {
         loading = true; defer { loading = false }
         do {
             rows = try await sb.fetchSimulatorCasesAdmin()
+            pictures.start(rows)
             error = nil
         } catch {
             self.error = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
@@ -248,6 +260,8 @@ private struct SimCaseEditor: View {
                 }
             }
 
+            if let caseId, sb.isAdminSignedIn { SimPicturesSection(caseId: caseId) }
+
             Section {
                 TextField("https://…", text: $guidelineLink)
                     .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -331,7 +345,7 @@ private struct SimCaseEditor: View {
 
     private func convertBlueprint() {
         do {
-            var out = try SimBlueprintConverter.convert(text)
+            var out = SimResultImages.attach(fromBlueprint: text, to: try SimBlueprintConverter.convert(text))
             out = try SimBlueprintConverter.applyGuidelines(to: out, links: guidelineLinks)
             text = out
         } catch {

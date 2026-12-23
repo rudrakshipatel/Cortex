@@ -62,11 +62,16 @@ struct SimChartSheet: View {
         let entries = store.monitor?.timeline ?? []
         return VStack(alignment: .leading, spacing: 12) {
             if entries.isEmpty { emptyState("Nothing has happened yet.") }
-            else { ForEach(entries) { e in timelineRow(e.title, e.detail) } }
+            else {
+                let hidden = store.hiddenFindings
+                ForEach(entries) { e in
+                    timelineRow(e.title, SimPictureFinding.timelineDetail(title: e.title, detail: e.detail, hidden: hidden))
+                }
+            }
         }
     }
 
-    // Imaging: each result also shows an AI-generated illustrative image.
+    // Imaging: a result with a stored picture shows the picture first; others show their text.
     private var imagingTab: some View {
         Group {
             if imagingResults.isEmpty { emptyState("No imaging ordered yet.") }
@@ -77,11 +82,17 @@ struct SimChartSheet: View {
                             HStack {
                                 Text(r.name).font(Sim.title(15, .bold)).foregroundStyle(Sim.text)
                                 Spacer()
-                                Text(r.abnormal || r.critical ? "ABNORMAL" : "NORMAL").font(Sim.mono(9, .bold))
-                                    .foregroundStyle(r.critical ? Sim.danger : (r.abnormal ? Sim.warn : Sim.ok))
+                                if r.imageURL == nil {
+                                    Text(r.abnormal || r.critical ? "ABNORMAL" : "NORMAL").font(Sim.mono(9, .bold))
+                                        .foregroundStyle(r.critical ? Sim.danger : (r.abnormal ? Sim.warn : Sim.ok))
+                                }
                             }
-                            Text(r.value).font(Sim.title(14)).foregroundStyle(r.critical ? Sim.danger : (r.abnormal ? Sim.warn : Sim.dim))
-                            imagingImage(r)
+                            if r.imageURL != nil {
+                                SimPictureResult(store: store, row: r)
+                            } else {
+                                Text(r.value).font(Sim.title(14)).foregroundStyle(r.critical ? Sim.danger : (r.abnormal ? Sim.warn : Sim.dim))
+                                imagingImage(r)
+                            }
                         }.padding(.vertical, 11)
                         Divider().overlay(Sim.hair)
                     }
@@ -91,9 +102,9 @@ struct SimChartSheet: View {
     }
 
     @ViewBuilder private func imagingImage(_ r: SimMonitorRow) -> some View {
-        // Only real abnormal imaging (CT/MRI/X-ray/US) gets an AI illustration — the
-        // engine flags those with imageRequired. ECG/labs are text-only (an image model
-        // can't draw a valid 12-lead ECG), so never request/show a picture for them.
+        // Results without a stored picture: only real abnormal imaging (CT/MRI/X-ray/US) gets
+        // an AI illustration — the engine flags those with imageRequired. ECG/labs are then
+        // text-only (an image model can't draw a valid 12-lead ECG), so never request one.
         if !r.imageRequired {
             EmptyView()
         } else if let data = store.investigationImages[r.name], let ui = UIImage(data: data) {
@@ -181,6 +192,7 @@ struct SimChartSheet: View {
     /// inferred "barium swallow" → xray lands in Imaging), else fall back to the
     /// name heuristic for authored/standard results.
     private func catFor(_ r: SimMonitorRow) -> String {
+        if r.imageURL != nil { return "Imaging" }
         switch r.category?.lowercased() {
         case "xray", "ct", "mri", "ultrasound", "ecg": return "Imaging"
         case "bloods", "urine", "micro", "other":      return "Labs"
