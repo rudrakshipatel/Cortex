@@ -1,0 +1,34 @@
+Simulator charging fix, on top of the code that is live (simulator-turn v131, simulator-voice v100, 24 Dec 2026).
+STATUS: NOT DEPLOYED. Needs the owner's approval, because players' credits go down faster.
+
+persist() emptied the list of AI calls before the function charged for them, so Gemini and most
+patient speech in the Simulator were never charged. This branch's own source already has the fix, as part
+of the 17 Dec batch that isn't live; this patch is that one fix alone. Same change for both functions:
+
+  supabase functions download <name>, then: git apply -p1 <this file>, deploy.
+  Test: _shared/simulator/metering_test.ts (first two tests).
+
+--- a/supabase/functions/_shared/simulator/orchestrator.ts
++++ b/supabase/functions/_shared/simulator/orchestrator.ts
+@@ -769,11 +769,18 @@
+     await store.saveState(state as Parameters<SimStore["saveState"]>[0]);
+     const events = this.engine.drainPendingEvents();
+     if (events.length) await store.appendEvents(state.encounterId, events);
+-    if (this.deps.modelCalls?.length && store.recordModelCall) {
+-      const calls = this.deps.modelCalls.splice(0, this.deps.modelCalls.length);
+-      for (const c of calls) await store.recordModelCall(state.encounterId, c as unknown as Record<string, unknown>);
++    // The list is NOT emptied here: the edge function charges credits for every call in
++    // it after the turn. Remember how many were written, so none is logged twice.
++    const calls = this.deps.modelCalls;
++    if (calls && store.recordModelCall) {
++      const fresh = calls.slice(this.recordedCalls);
++      this.recordedCalls = calls.length;
++      for (const c of fresh) await store.recordModelCall(state.encounterId, c as unknown as Record<string, unknown>);
+     }
+   }
++
++  /** How many of deps.modelCalls have been written to telemetry already. */
++  private recordedCalls = 0;
+ }
+ 
+ /** Run a best-effort async step; swallow failures so the deterministic core
