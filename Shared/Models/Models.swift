@@ -1514,6 +1514,8 @@ struct ClinicalCase: Identifiable, Codable {
     var duration: String? = nil         // of the presenting complaint, e.g. "3 months"
     var setting: String? = nil          // e.g. "Primary Care Clinic (OPD)"
     var guidelineFocus: String? = nil   // e.g. "NHLBI EPR-4 / GINA Guidelines"
+    /// The case's fixed character ("patient-N"), stored when it was published.
+    var cast: String? = nil
     /// If this case came from the server it arrives answer-stripped; this points
     /// back to the row so the attempt can be graded server-side (where the
     /// answers live). `nil` for built-in cases, which carry their own key.
@@ -1607,12 +1609,23 @@ extension ClinicalCase {
     /// case — the same cast the Simulator uses, picked by age, sex and who gives
     /// the history. Stable per case.
     var avatarName: String {
+        PatientAvatar.resolve(stored: cast, age: avatarYears, sex: gender, text: avatarText, seed: avatarSeed)
+    }
+    /// The character to STORE when this case is published (current cast).
+    var assignedCast: String {
+        PatientAvatar.assign(age: avatarYears, sex: gender, text: avatarText, seed: avatarSeed)
+    }
+    /// The character it shows today with nothing stored (frozen pick) — stamped on
+    /// older cases when they are edited so an edit never changes their face.
+    var frozenCast: String {
+        PatientAvatar.pick(age: avatarYears, sex: gender, text: avatarText, seed: avatarSeed)
+    }
+    var avatarText: String { chiefComplaint + " " + (title ?? "") + " " + (teaser ?? "") }
+    var avatarSeed: String { specialty + "|" + patientName + "|" + chiefComplaint }
+    var avatarYears: Int {
         let a = age.lowercased()
         let infant = a.contains("week") || a.contains("month") || a.contains("day")
-        let years = infant ? 1 : (Int(a.drop(while: { !$0.isNumber }).prefix(while: { $0.isNumber })) ?? 30)
-        return PatientAvatar.pick(age: years, sex: gender,
-                                  text: chiefComplaint + " " + (title ?? "") + " " + (teaser ?? ""),
-                                  seed: specialty + "|" + patientName + "|" + chiefComplaint)
+        return infant ? 1 : (Int(a.drop(while: { !$0.isNumber }).prefix(while: { $0.isNumber })) ?? 30)
     }
 
     /// Info arranged into the standard clinical reading order regardless

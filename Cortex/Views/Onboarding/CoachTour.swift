@@ -133,7 +133,9 @@ final class CoachTour: ObservableObject {
               body: "A random simulator case picked for you. Tap See My Patient to read their story, then take a history, examine, order tests, and make your diagnosis and treatment plan."),
         .init(target: .homeMakeCases, tab: 0,
               title: "Make your own cases",
-              body: "Coming soon: build your own patient. Write their story, set the exam findings and results, then solve it like any other case."),
+              body: FeatureFlags.makeCasesEnabled
+                ? "Pick a symptom or a diagnosis and Dr. Vix writes a brand-new patient for you, from Curion's library or your own guideline PDF. Your cases are saved in My cases to replay any time."
+                : "Coming soon: build your own patient. Write their story, set the exam findings and results, then solve it like any other case."),
     ]
 
     var current: CoachStep? { steps.indices.contains(index) ? steps[index] : nil }

@@ -140,6 +140,13 @@ alter table public.simulator_encounters add column if not exists client_request_
 create unique index if not exists simulator_encounters_client_request_once
   on public.simulator_encounters (user_id, client_request_id) where client_request_id is not null;
 
+-- Make Your Own Cases (2026-12-20): a player may also start a case THEY made
+-- (simulator_cases.owner_id = them; never published). The column is added here
+-- too (idempotent, nullable) so this file and 20261220000200_user_cases.sql
+-- work in either order.
+alter table public.simulator_cases
+  add column if not exists owner_id uuid references auth.users(id) on delete cascade;
+
 -- Replace the one-argument version (a second overload would make {p_case} calls ambiguous).
 drop function if exists public.sim_start_encounter(uuid);
 
@@ -166,7 +173,7 @@ begin
 
   select intro, coalesce(truth->'vital_signs','{}'::jsonb), coalesce(is_free, false)
     into v_intro, v_vitals, v_is_free
-    from public.simulator_cases where id = p_case and is_published;
+    from public.simulator_cases where id = p_case and (is_published or owner_id = v_uid);
   if v_intro is null then raise exception 'case_not_found'; end if;
 
   -- Double tap (older builds send no request id): an UNTOUCHED encounter of this

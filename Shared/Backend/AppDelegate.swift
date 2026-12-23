@@ -40,4 +40,6 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 extension Notification.Name {
     /// userInfo["id"] = rate-us broadcast id.
     static let curionRateUs = Notification.Name("curion.rateUs")
+    /// A "Your case is ready" (Make Your Own Cases) notification was tapped.
+    static let curionUserCaseReady = Notification.Name("curion.userCaseReady")
 }

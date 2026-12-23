@@ -46,6 +46,9 @@ struct SimCase: Identifiable {
     let patientAgeDays: Int?
     let patientSex: String
     let avatar: String
+    /// The case's fixed character (`intro.patient.cast`, "patient-N"), stored when
+    /// the case was added. Nil for cases saved before 2026-12-21 (see PatientAvatar).
+    let cast: String?
     let chiefComplaint: String
     let personality: SimPersonality
     let menus: SimMenus
@@ -53,6 +56,10 @@ struct SimCase: Identifiable {
     /// Admin-authored specialty override (from `intro.specialty`). When set, it wins
     /// over the inferred specialty so cases bucket exactly where the admin wants.
     let authoredSpecialty: String?
+    /// Player-made cases (Make your own cases) carry their own timer, 6–20 min.
+    let customMinutes: Int?
+    /// True for a case the player generated (never an official Curion case).
+    let userMade: Bool
 
     /// Build from a `get_simulator_cases` row.
     init?(_ d: [String: Any]) {
@@ -70,11 +77,14 @@ struct SimCase: Identifiable {
         patientAgeDays = p["age_days"] as? Int
         patientSex = (p["sex"] as? String ?? "").capitalized
         avatar = p["avatar"] as? String ?? "case-img-1"
+        cast = p["cast"] as? String
         chiefComplaint = intro["chief_complaint"] as? String ?? ""
         personality = SimPersonality(intro["personality"] as? [String: Any] ?? [:])
         menus = SimMenus(intro["menus"] as? [String: Any] ?? [:])
         guidelines = SimCase.parseGuidelines(intro)
         authoredSpecialty = SimCase.parseSpecialty(intro)
+        customMinutes = SimCase.parseMinutes(intro)
+        userMade = intro["user_made"] as? Bool ?? false
     }
 
     /// Build from the `sim_start_encounter` intro payload (same shape, id passed in).
@@ -88,11 +98,14 @@ struct SimCase: Identifiable {
         patientAgeDays = p["age_days"] as? Int
         patientSex = (p["sex"] as? String ?? "").capitalized
         avatar = p["avatar"] as? String ?? "case-img-1"
+        cast = p["cast"] as? String
         chiefComplaint = intro["chief_complaint"] as? String ?? ""
         personality = SimPersonality(intro["personality"] as? [String: Any] ?? [:])
         menus = SimMenus(intro["menus"] as? [String: Any] ?? [:])
         guidelines = SimCase.parseGuidelines(intro)
         authoredSpecialty = SimCase.parseSpecialty(intro)
+        customMinutes = SimCase.parseMinutes(intro)
+        userMade = intro["user_made"] as? Bool ?? false
     }
 
     /// Age as shown to the player: "3 days" / "16 months" when the case gives
@@ -101,6 +114,12 @@ struct SimCase: Identifiable {
         if let d = patientAgeDays, d > 0 { return d == 1 ? "1 day" : "\(d) days" }
         if let m = patientAgeMonths, m > 0 { return m == 1 ? "1 month" : "\(m) months" }
         return "\(patientAge)"
+    }
+
+    static func parseMinutes(_ intro: [String: Any]) -> Int? {
+        let raw = (intro["countdown_minutes"] as? Int) ?? (intro["countdown_minutes"] as? Double).map { Int($0) }
+        guard let m = raw else { return nil }
+        return min(20, max(6, m))
     }
 
     static func parseSpecialty(_ intro: [String: Any]) -> String? {
@@ -125,16 +144,14 @@ struct SimCase: Identifiable {
     /// Per-case character overrides — art direction for specific cases where the
     /// deterministic pool pick isn't wanted. Keyed by case slug. Must be a valid
     /// talking-avatar name (patient-1 … patient-30).
-    static let avatarOverrides: [String: String] = [
-        "MED_SIM_NEURO_005_STROKE_R_MCA": "patient-7",   // Sudden Left-Sided Weakness — use a different girl
-    ]
+    static var avatarOverrides: [String: String] { PatientAvatar.overrides }
 
     var avatarName: String {
         if let forced = Self.avatarOverrides[slug] { return forced }
         // The SPEAKING character (patient, or the relative for a young child /
         // a patient who can't give a history) — see PatientAvatar.
-        return PatientAvatar.pick(age: patientAge, sex: patientSex,
-                                  text: chiefComplaint + " " + title, seed: id)
+        return PatientAvatar.resolve(stored: cast, age: patientAge, sex: patientSex,
+                                     text: chiefComplaint + " " + title, seed: id)
     }
 
     /// The one simulator case free players can play — "A Sudden Fluttering Heart"
@@ -145,8 +162,9 @@ struct SimCase: Identifiable {
         title.caseInsensitiveCompare("A Sudden Fluttering Heart") == .orderedSame
     }
 
-    /// Countdown shown during the encounter: every case runs 15 minutes.
-    var countdownMinutes: Int { 15 }
+    /// Countdown shown during the encounter: official cases run 15 minutes; a
+    /// player-made case runs the time the player chose (6–20).
+    var countdownMinutes: Int { customMinutes ?? 15 }
 
     /// The specialty NAME inferred from the title + chief complaint, kept in the
     /// same order as `specialtyIcon` so the Simulator list can bucket cases by

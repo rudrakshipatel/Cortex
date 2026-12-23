@@ -13,6 +13,10 @@ struct SimulatorView: View {
     /// A case to open straight away (set by Home's "See My Patient"): pushes that
     /// case's existing detail page on this tab's stack.
     var deepLink: Binding<SimCase?> = .constant(nil)
+    /// Make Your Own Cases: the player's own cases, and a request (from Home or a
+    /// "Your case is ready" notification) to open that page on a given tab.
+    var myCases: MakeCasesStore? = nil
+    var makeCasesLink: Binding<MakeCasesTab?> = .constant(nil)
     @State private var showPro = false
     /// The case each specialty bucket is currently offering (specialty → case id),
     /// held in state so a card doesn't re-roll as the list redraws.
@@ -72,6 +76,13 @@ struct SimulatorView: View {
                 set: { if !$0 { deepLink.wrappedValue = nil } })) {
                 if let c = deepLink.wrappedValue { SimCaseDetail(caseItem: c, store: store) }
             }
+            .navigationDestination(isPresented: Binding(
+                get: { makeCasesLink.wrappedValue != nil },
+                set: { if !$0 { makeCasesLink.wrappedValue = nil } })) {
+                if let myCases {
+                    MakeCasesView(myCases: myCases, store: store, initialTab: makeCasesLink.wrappedValue ?? .develop)
+                }
+            }
             .sheet(isPresented: $showPro) { GoProSheet() }
             .fullScreenCover(isPresented: Binding(
                 get: { store.activeCase != nil },
@@ -82,7 +93,7 @@ struct SimulatorView: View {
                 get: { resumePrompt != nil },
                 set: { if !$0 { resumePrompt = nil } })) {
                 Button("Continue") {
-                    if let p = resumePrompt, let c = store.cases.first(where: { $0.id == p.caseId }) {
+                    if let p = resumePrompt, let c = resumableCase(p.caseId) {
                         Task { await store.resume(c, encounterId: p.encounterId,
                                                   phase: SimPhase(rawValue: p.phase) ?? .history) }
                     }
@@ -93,7 +104,7 @@ struct SimulatorView: View {
                     // immune to any cloud re-sync) that this encounter was dismissed, so
                     // we never prompt for it again. It was already counted against the
                     // credits it already used — no refund.
-                    if let p = resumePrompt, let c = store.cases.first(where: { $0.id == p.caseId }) {
+                    if let p = resumePrompt, let c = resumableCase(p.caseId) {
                         SimulatorStore.reportSetAside(encounterId: p.encounterId, case: c,
                                                       reason: "set_aside", phase: p.phase)
                     }
@@ -106,6 +117,8 @@ struct SimulatorView: View {
         }
         .task {
             if !Self.proGated || app.isPro { await store.loadCases() }
+            // The player's own cases too, so an unfinished one can be resumed.
+            if FeatureFlags.makeCasesEnabled, app.isPro, let myCases, !myCases.loaded { await myCases.load() }
             checkResume()
         }
         .onChange(of: store.cases.count) { _, _ in checkResume() }
@@ -136,8 +149,13 @@ struct SimulatorView: View {
         if UserDefaults.standard.string(forKey: Self.resumeDismissedKey) == p.encounterId {
             app.clearSimInProgress(); return
         }
-        if store.cases.contains(where: { $0.id == p.caseId }) { resumePrompt = p }
+        if resumableCase(p.caseId) != nil { resumePrompt = p }
         else { app.clearSimInProgress() }
+    }
+
+    /// An official case, or one of the player's own (Make Your Own Cases).
+    private func resumableCase(_ id: String) -> SimCase? {
+        store.cases.first(where: { $0.id == id }) ?? myCases?.readyCases.first(where: { $0.id == id })
     }
 
     @ViewBuilder private var content: some View {
@@ -152,6 +170,15 @@ struct SimulatorView: View {
                 VStack(alignment: .leading, spacing: 14) {
                     SimRandomCaseCard(store: store)
                         .coachScrollID(.simFeatured)
+                    if FeatureFlags.makeCasesEnabled, myCases != nil {
+                        MakeCasesEntryCard(locked: !app.isPro && !MakeCasesEntryCard.demoUnlocked,
+                                           writing: myCases?.anyWriting ?? false,
+                                           count: myCases?.items.count ?? 0) {
+                            if !app.isPro && !MakeCasesEntryCard.demoUnlocked { showPro = true }
+                            else { makeCasesLink.wrappedValue = .develop }
+                        }
+                        .cxEntrance(delay: 0.04)
+                    }
                     SectionTitle(text: "Simulator Cases")
                     Text("Talk to an AI patient, take a history, examine, investigate, then diagnose and treat. Scored like a real clinical encounter.")
                         .font(CX.body(14)).foregroundStyle(CX.navySoft)
@@ -302,7 +329,6 @@ private struct SimSpecialtyListView: View {
             }
         }
         .navigationTitle(specialty).navigationBarTitleDisplayMode(.inline)
-        .toolbarColorScheme(.light, for: .navigationBar)
         .sheet(isPresented: $showPro) { GoProSheet() }
     }
 }
@@ -472,7 +498,8 @@ private struct SimRandomCaseCard: View {
 }
 
 // MARK: - Case detail
-private struct SimCaseDetail: View {
+/// Also opened from My cases (Make Your Own Cases) to play a player-made case.
+struct SimCaseDetail: View {
     let caseItem: SimCase
     @ObservedObject var store: SimulatorStore
     @EnvironmentObject var app: AppState
@@ -560,7 +587,7 @@ private struct SimCaseDetail: View {
                     .frame(height: 216).frame(maxWidth: .infinity)
                     .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
 
-                    Text("SIMULATOR CASE").cxKicker(CX.orange, size: 11)
+                    Text(caseItem.userMade ? "YOUR CASE" : "SIMULATOR CASE").cxKicker(CX.orange, size: 11)
                     Text(caseItem.title).font(CX.title(26)).foregroundStyle(CX.navy)
 
                     CXToneCard(tone: .mustard) {
@@ -568,7 +595,8 @@ private struct SimCaseDetail: View {
                             row("Patient", "\(caseItem.patientName), \(caseItem.patientAgeText), \(caseItem.patientSex)")
                             row("Chief complaint", "“\(caseItem.chiefComplaint)”")
                             row("Difficulty", caseItem.difficulty)
-                            row("Estimated time", "~\(caseItem.countdownMinutes) minutes")
+                            row(caseItem.userMade ? "Case time" : "Estimated time",
+                                caseItem.userMade ? "\(caseItem.countdownMinutes) minutes" : "~\(caseItem.countdownMinutes) minutes")
                         }.frame(maxWidth: .infinity, alignment: .leading)
                     }
 
@@ -598,7 +626,6 @@ private struct SimCaseDetail: View {
             }
         }
         .navigationTitle("Case").navigationBarTitleDisplayMode(.inline)
-        .toolbarColorScheme(.light, for: .navigationBar)
         // The tab bar would cover the Start Simulation button — hide it here.
         .hidesCortexTabBar()
         .sheet(isPresented: $showPro) { GoProSheet() }

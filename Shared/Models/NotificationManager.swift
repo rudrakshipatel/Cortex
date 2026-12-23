@@ -180,8 +180,19 @@ final class NotificationManager: NSObject, ObservableObject, UNUserNotificationC
         if let curion = info["curion"] as? [String: Any], curion["type"] as? String == "update" {
             DispatchQueue.main.async { UIApplication.shared.open(Self.appStoreURL) }
         }
+        // "Your case is ready" (Make Your Own Cases) → My cases. Kept as pending
+        // too, for a cold launch where the tabs aren't up yet.
+        if let curion = info["curion"] as? [String: Any], curion["type"] as? String == "user_case" {
+            DispatchQueue.main.async {
+                Self.pendingUserCase = true
+                NotificationCenter.default.post(name: .curionUserCaseReady, object: nil)
+            }
+        }
         completionHandler()
     }
+
+    /// A "Your case is ready" notification was tapped and not handled yet.
+    static var pendingUserCase = false
 
     /// Curion's App Store page (opens the App Store app directly).
     static let appStoreURL = URL(string: "itms-apps://apps.apple.com/app/id6784620799")!

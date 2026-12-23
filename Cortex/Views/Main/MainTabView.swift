@@ -6,6 +6,16 @@ enum FeatureFlags {
     /// MCQ tab — hidden for this release (code kept). Flip to `true` to bring
     /// back the tab, its FAQ, the paywall row and the launch sync.
     static let mcqEnabled = false
+    /// Make Your Own Cases (Home card + Simulator tab). Needs the user-case
+    /// function + migration on the server, which wait for the owner's approval —
+    /// so ON in test (Debug) builds only, OFF in App Store builds until released.
+    static var makeCasesEnabled: Bool {
+        #if DEBUG
+        return true
+        #else
+        return false
+        #endif
+    }
 }
 
 struct MainTabView: View {
@@ -27,6 +37,9 @@ struct MainTabView: View {
     @StateObject private var simStore = SimulatorStore()
     /// Set by Home's "See My Patient" — the Simulator tab opens that case.
     @State private var simDeepLink: SimCase?
+    /// Make Your Own Cases: the player's cases, and a request to open that page.
+    @StateObject private var myCases = MakeCasesStore()
+    @State private var makeCasesLink: MakeCasesTab?
     /// True while the visible tab shows a page that asks for the full screen
     /// (e.g. a case's detail page with its Start button at the bottom).
     @State private var hideTabBar = false
@@ -58,6 +71,17 @@ struct MainTabView: View {
         visited.insert(1)
         withAnimation(.spring(response: 0.38, dampingFraction: 0.78)) { tab = 1 }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { simDeepLink = c }
+    }
+
+    /// Home's "Make Your Own Cases" card / a "Your case is ready" notification:
+    /// switch to the Simulator tab, then open the page there.
+    private func openMakeCases(_ t: MakeCasesTab) {
+        guard FeatureFlags.makeCasesEnabled, !coach.isActive else { return }
+        visited.insert(1)
+        simDeepLink = nil
+        withAnimation(.spring(response: 0.38, dampingFraction: 0.78)) { tab = 1 }
+        if makeCasesLink != nil { makeCasesLink = nil }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { makeCasesLink = t }
     }
 
     private func syncWidgets() { WidgetSync.update(app: app, sim: simStore) }
@@ -110,8 +134,10 @@ struct MainTabView: View {
         // or advances — reads only inside modifier closures aren't tracked reliably.
         let _ = (coach.isActive, coach.index)
         return ZStack {
-            tabContent(0, HomeDashboardView(store: simStore, onSeePatient: openPatient, coach: coach).trackScreen("Home"))
-            tabContent(1, SimulatorView(store: simStore, coach: coach, deepLink: $simDeepLink).trackScreen("Simulator"))
+            tabContent(0, HomeDashboardView(store: simStore, onSeePatient: openPatient, coach: coach,
+                                            myCases: myCases, onMakeCases: { openMakeCases(.develop) }).trackScreen("Home"))
+            tabContent(1, SimulatorView(store: simStore, coach: coach, deepLink: $simDeepLink,
+                                        myCases: myCases, makeCasesLink: $makeCasesLink).trackScreen("Simulator"))
             tabContent(2, PracticeView(coach: coach).trackScreen("Practice"))
             if FeatureFlags.mcqEnabled { tabContent(3, MCQView().trackScreen("MCQ")) }
             tabContent(4, MeView().trackScreen("Me"))
@@ -148,8 +174,24 @@ struct MainTabView: View {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { RateUsCenter.shared.mainReady = !coach.isActive }
             syncWidgets()
             if let r = widgetRouter.pending { DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { handle(r) } }
+            // Launched by tapping "Your case is ready".
+            if NotificationManager.pendingUserCase {
+                NotificationManager.pendingUserCase = false
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { openMakeCases(.myCases) }
+            }
+            #if DEBUG
+            if MakeCasesDemo.screen != nil {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { openMakeCases(MakeCasesDemo.screen == "mycases" ? .myCases : .develop) }
+            }
+            #endif
         }
         .onChange(of: widgetRouter.pending) { _, r in if let r { handle(r) } }
+        // "Your case is ready" tapped → My cases.
+        .onReceive(NotificationCenter.default.publisher(for: .curionUserCaseReady)) { _ in
+            NotificationManager.pendingUserCase = false
+            Task { await myCases.load() }
+            openMakeCases(.myCases)
+        }
         // Keep the widgets' snapshot in step with what the app shows.
         .onChange(of: scenePhase) { _, p in if p != .active { syncWidgets() } }
         .onChange(of: simStore.homeFeaturedId) { _, _ in syncWidgets() }

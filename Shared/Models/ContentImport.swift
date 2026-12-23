@@ -115,6 +115,8 @@ struct CaseDTO: Codable {
     var duration: String?
     var setting: String?
     var guidelineFocus: String?
+    /// The case's fixed character ("patient-N"), stamped when it is published.
+    var cast: String?
 
     /// `requireKey` is true for authored/imported cases (which must declare the
     /// correct answer) and false for server-delivered cases, which arrive with
@@ -165,7 +167,7 @@ struct CaseDTO: Codable {
             imageName: imageName?.trimmed, difficulty: difficulty,
             difficultyLabel: difficultyLabel?.trimmed, occupation: occupation?.trimmed,
             duration: duration?.trimmed, setting: setting?.trimmed,
-            guidelineFocus: guidelineFocus?.trimmed)
+            guidelineFocus: guidelineFocus?.trimmed, cast: cast)
     }
 
     /// Build a DTO from a fully-formed case — used to broadcast/publish. Emits the
@@ -200,6 +202,7 @@ struct CaseDTO: Codable {
         difficultyLabel = c.difficultyLabel
         occupation = c.occupation; duration = c.duration
         setting = c.setting; guidelineFocus = c.guidelineFocus
+        cast = c.cast
     }
 
     /// Prefer the three named sections (titled Chief Complaint / History /

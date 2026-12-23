@@ -68,6 +68,10 @@ struct SimEncounterView: View {
             } else {
                 remaining = total
             }
+            #if DEBUG
+            // Timer test only: CX_SIM_COUNTDOWN=<seconds> shortens the clock.
+            if let v = ProcessInfo.processInfo.environment["CX_SIM_COUNTDOWN"], let secs = Int(v), secs > 0 { remaining = secs }
+            #endif
             // (The waveform engine's display link is no longer started here: no
             // view draws its bars, so it ran at the full display rate for nothing.)
             syncVoiceMute()

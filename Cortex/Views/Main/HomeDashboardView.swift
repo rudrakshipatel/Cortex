@@ -13,6 +13,9 @@ struct HomeDashboardView: View {
     var onSeePatient: (SimCase) -> Void
     /// The guided tour — scrolls its Home targets into view. Optional for previews.
     var coach: CoachTour? = nil
+    /// Make Your Own Cases (opens the page on the Simulator tab).
+    var myCases: MakeCasesStore? = nil
+    var onMakeCases: () -> Void = {}
 
     @State private var patient: SimCase?
     @State private var showPro = false
@@ -177,17 +180,23 @@ struct HomeDashboardView: View {
     }
 
     // MARK: Make Your Own Cases
+    /// Pro-locked for free players (the page is visible, any tap opens the paywall).
+    private var makeCasesLocked: Bool { !app.isPro && !MakeCasesEntryCard.demoUnlocked }
+
     private var makeCasesCard: some View {
-        Button { showComingSoon = true } label: {
+        Button {
+            if !FeatureFlags.makeCasesEnabled { showComingSoon = true }
+            else if makeCasesLocked { showPro = true }
+            else { onMakeCases() }
+        } label: {
             HStack(spacing: 14) {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("COMING SOON").font(.system(size: 10, weight: .bold)).kerning(1.4)
-                        .foregroundStyle(CX.ink)
-                        .padding(.horizontal, 9).padding(.vertical, 4)
-                        .background(CX.mustard, in: Capsule())
+                    makeCasesBadge
                     Text("Make Your Own Cases").font(CX.title(28)).foregroundStyle(.white)
                         .fixedSize(horizontal: false, vertical: true)
-                    Text("Build a patient, set the findings and challenge yourself.")
+                    Text(FeatureFlags.makeCasesEnabled
+                         ? "Pick a symptom or diagnosis — Dr. Vix writes the patient for you."
+                         : "Build a patient, set the findings and challenge yourself.")
                         .font(CX.body(14)).foregroundStyle(.white.opacity(0.86))
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -207,6 +216,33 @@ struct HomeDashboardView: View {
         }
         .buttonStyle(PressStyle())
         .padding(.top, 16)   // room for Dr. Vix above the card
+    }
+
+    @ViewBuilder private var makeCasesBadge: some View {
+        if !FeatureFlags.makeCasesEnabled {
+            Text("COMING SOON").font(.system(size: 10, weight: .bold)).kerning(1.4)
+                .foregroundStyle(CX.ink)
+                .padding(.horizontal, 9).padding(.vertical, 4)
+                .background(CX.mustard, in: Capsule())
+        } else if makeCasesLocked {
+            Label("PRO", systemImage: "lock.fill").font(.system(size: 10, weight: .bold)).kerning(1.2)
+                .foregroundStyle(CX.inkFixed)
+                .padding(.horizontal, 9).padding(.vertical, 4)
+                .background(CX.cream, in: Capsule())
+        } else if myCases?.anyWriting == true {
+            HStack(spacing: 5) {
+                ProgressView().controlSize(.mini).tint(CX.inkFixed)
+                Text("WRITING YOUR CASE…").font(.system(size: 10, weight: .bold)).kerning(1.2)
+            }
+            .foregroundStyle(CX.inkFixed)
+            .padding(.horizontal, 9).padding(.vertical, 4)
+            .background(CX.mustard, in: Capsule())
+        } else {
+            Text("NEW").font(.system(size: 10, weight: .bold)).kerning(1.4)
+                .foregroundStyle(CX.inkFixed)
+                .padding(.horizontal, 9).padding(.vertical, 4)
+                .background(CX.mustard, in: Capsule())
+        }
     }
 
     // MARK: Greeting helpers

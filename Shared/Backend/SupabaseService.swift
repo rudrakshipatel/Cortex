@@ -796,11 +796,18 @@ final class SupabaseService: ObservableObject {
         guard isConfigured else { throw SBError.notConfigured }
         guard isAdminSignedIn else { throw SBError.notSignedIn }
         var count = 0
+        // Each new case gets its character now, for good (PatientAvatar).
+        func stamped(_ dto: CaseDTO) -> CaseDTO {
+            var d = dto
+            if d.cast == nil, let m = try? dto.toModel("case", requireKey: false) { d.cast = m.assignedCast }
+            return d
+        }
         if let c = payload.clinical, !c.isEmpty {
-            try await insert(c.map { OutRow(kind: "clinical", payload: $0) }); count += c.count
+            try await insert(c.map { OutRow(kind: "clinical", payload: stamped($0)) }); count += c.count
         }
         if let d = payload.daily, !d.isEmpty {
-            try await insert(d.map { OutRow(kind: "daily", payload: $0) }); count += d.count
+            try await insert(d.map { OutRow(kind: "daily", payload: DailyDTO(date: $0.date, clinicalCase: stamped($0.clinicalCase))) })
+            count += d.count
         }
         return count
     }
@@ -871,12 +878,15 @@ final class SupabaseService: ObservableObject {
                   let pdata = try? JSONSerialization.data(withJSONObject: payload) else { continue }
             switch kind {
             case "clinical":
-                if let c = try? JSONDecoder().decode(CaseDTO.self, from: pdata).toModel("published", requireKey: false) {
+                if var c = try? JSONDecoder().decode(CaseDTO.self, from: pdata).toModel("published", requireKey: false) {
+                    if c.cast == nil { c.cast = c.frozenCast }   // an edit never changes its face
                     out.append(AdminCaseRow(id: id, kind: kind, clinicalCase: c, date: nil))
                 }
             case "daily":
                 if let d = try? JSONDecoder().decode(DailyDTO.self, from: pdata).toModel("published", requireKey: false) {
-                    out.append(AdminCaseRow(id: id, kind: kind, clinicalCase: d.clinicalCase, date: d.date))
+                    var c = d.clinicalCase
+                    if c.cast == nil { c.cast = c.frozenCast }
+                    out.append(AdminCaseRow(id: id, kind: kind, clinicalCase: c, date: d.date))
                 }
             default: break   // ignore other kinds (mcq/mastery)
             }
@@ -940,6 +950,8 @@ final class SupabaseService: ObservableObject {
         guard let rows = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return [] }
         return rows.compactMap { row in
             guard let id = row["id"] as? String, let slug = row["slug"] as? String else { return nil }
+            // Players' own cases (Make Your Own Cases) are private to them — never listed here.
+            if slug.hasPrefix("USR_") || (row["intro"] as? [String: Any])?["user_made"] as? Bool == true { return nil }
             // Present the editable JSON without the server id (it upserts on slug).
             var editable = row; editable.removeValue(forKey: "id")
             let pretty = (try? JSONSerialization.data(withJSONObject: editable,
@@ -993,6 +1005,28 @@ final class SupabaseService: ObservableObject {
             }
             clean.append(row)
         }
+        // Fix each case's character (PatientAvatar): a new case gets one from the
+        // current cast; an existing case keeps the one it already shows.
+        let existing = try await existingRows(table: "simulator_cases", select: "id,slug,title,intro",
+                                              slugs: clean.compactMap { $0["slug"] as? String })
+        for i in clean.indices {
+            var intro = clean[i]["intro"] as? [String: Any] ?? [:]
+            var patient = intro["patient"] as? [String: Any] ?? [:]
+            if let c = patient["cast"] as? String, !c.isEmpty { continue }
+            let slug = (clean[i]["slug"] as? String)?.trimmed ?? ""
+            if let old = existing[slug] {
+                let oldIntro = old["intro"] as? [String: Any] ?? [:]
+                let oldCast = (oldIntro["patient"] as? [String: Any])?["cast"] as? String
+                patient["cast"] = oldCast ?? PatientAvatar.simCase(
+                    slug: slug, title: old["title"] as? String ?? "", intro: oldIntro,
+                    seed: old["id"] as? String ?? slug, pools: .frozen)
+            } else {
+                patient["cast"] = PatientAvatar.simCase(
+                    slug: slug, title: clean[i]["title"] as? String ?? "", intro: intro, seed: slug, pools: .current)
+            }
+            intro["patient"] = patient
+            clean[i]["intro"] = intro
+        }
         let body = try JSONSerialization.data(withJSONObject: clean)
         // Upsert on the `slug` unique column (not the primary key) so re-saving an
         // existing case UPDATES it in place instead of hitting a duplicate-slug 409.
@@ -1000,6 +1034,17 @@ final class SupabaseService: ObservableObject {
                            extraHeaders: ["Prefer": "resolution=merge-duplicates,return=minimal",
                                           "Content-Type": "application/json"])
         return clean.count
+    }
+
+    /// Rows already saved under these slugs, keyed by slug (admin read).
+    func existingRows(table: String, select: String, slugs: [String]) async throws -> [String: [String: Any]] {
+        let list = slugs.map { $0.trimmed }.filter { !$0.isEmpty }
+        guard !list.isEmpty else { return [:] }
+        let quoted = list.map { "\"" + $0.replacingOccurrences(of: "\"", with: "") + "\"" }.joined(separator: ",")
+        let filter = "(\(quoted))".addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
+        let (data, _) = try await send(method: "GET", path: "rest/v1/\(table)?select=\(select)&slug=in.\(filter)", admin: true)
+        let rows = (try? JSONSerialization.jsonObject(with: data) as? [[String: Any]]) ?? []
+        return Dictionary(rows.compactMap { r in (r["slug"] as? String).map { ($0, r) } }, uniquingKeysWith: { a, _ in a })
     }
 
     /// True when the case title contains a significant word from the diagnosis, so
@@ -1367,11 +1412,18 @@ final class SupabaseService: ObservableObject {
         }
     }
 
+    /// A player RPC returning raw data, with the same error mapping
+    /// as the simulator ("insufficient_credits", pro_required / free_case_used → Pro).
+    func amcRPC(_ name: String, _ args: [String: Any]) async -> (data: Data?, proRequired: Bool, error: String?) {
+        let r = await simRPCRaw(name, args)
+        return (r.data, r.proRequired, r.error)
+    }
+
     /// Mutable flags shared by the voice stream and its first-byte watchdog.
     private final class StreamFlags { var gotFirstByte = false; var firstByteTimedOut = false }
 
     /// POST an Edge Function (JWT-authenticated); returns the decoded JSON object.
-    private func simFunction(_ name: String, _ args: [String: Any],
+    func simFunction(_ name: String, _ args: [String: Any],
                              timeout: TimeInterval = SimTimeouts.turn) async -> (obj: [String: Any]?, error: String?) {
         guard isConfigured, isSignedIn else { return (nil, "Please sign in.") }
         let body = (try? JSONSerialization.data(withJSONObject: args)) ?? Data("{}".utf8)
@@ -1535,7 +1587,8 @@ final class SupabaseService: ObservableObject {
 
     // MARK: - HTTP core
     @discardableResult
-    private func send(method: String, path: String, body: Data? = nil,
+    // Internal: also used by SupabaseService+UserCases.
+    func send(method: String, path: String, body: Data? = nil,
                       admin: Bool = false, player: Bool = false,
                       extraHeaders: [String: String] = [:],
                       retrying: Bool = false,
