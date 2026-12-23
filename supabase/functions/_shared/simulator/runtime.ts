@@ -22,6 +22,7 @@ import { createPatientState, type PatientState, type VitalSigns, type ExamFindin
 import type { SimEvent } from "./events.ts";
 import type { CaseTruth } from "./deterministic.ts";
 import { extractClinicalScores } from "./scores.ts";
+import { extractEcgPattern } from "./ecg.ts";
 import { parentHistorian } from "./historian.ts";
 import { caseRubricFromStored, type CaseRubric } from "./scoring.ts";
 
@@ -479,6 +480,7 @@ export function caseTruthFromStored(raw: Record<string, unknown>): CaseTruth {
     pharmacology: { rules: [] },
     correctDiagnosis: typeof raw.diagnosis === "string" ? raw.diagnosis : "",
     clinicalScores,
+    ecg: extractEcgPattern(raw),
   };
 }
 

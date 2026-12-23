@@ -15,11 +15,19 @@ enum MarketingDemo {
         (.patient, "Lots of coffee this week. I've had a big deadline at work."),
     ]
 
+    /// AFib by default; `CX_ECG=sinus,72` shows another rhythm and rate on the monitor.
+    private static var demoECG: (pattern: [String: Any], hr: Int) {
+        let parts = (ProcessInfo.processInfo.environment["CX_ECG"] ?? "").split(separator: ",").map(String.init)
+        guard parts.count == 2, let hr = Int(parts[1]) else { return (["rhythm": "afib", "stMm": -1], 148) }
+        return (["rhythm": parts[0]], hr)
+    }
+
     static var monitorDict: [String: Any] {
         [
             "patientName": "Sarah Jenkins",
             "chiefComplaint": "Sudden palpitations, dizziness and breathlessness for 2 hours",
-            "vitals": ["hr": 148, "sbp": 108, "dbp": 72, "rr": 22, "spo2": 95, "tempC": 36.9],
+            "vitals": ["hr": demoECG.hr, "sbp": 108, "dbp": 72, "rr": 22, "spo2": 95, "tempC": 36.9],
+            "ecg": demoECG.pattern,
             "timeElapsedMin": 6,
             "scores": [
                 ["name": "GCS", "value": "14", "max": 15, "detail": "E4 V4 M6"],

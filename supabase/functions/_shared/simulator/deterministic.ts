@@ -10,6 +10,7 @@
 // =============================================================================
 
 import type { ClinicalScore } from "./scores.ts";
+import type { EcgPattern } from "./ecg.ts";
 import type {
   PatientState, VitalSigns, ExamFinding, InvestigationResult, Medication, ExamTechnique,
 } from "./patient_state.ts";
@@ -38,6 +39,8 @@ export interface CaseTruth {
   /** Generalised bedside scores the case states (GCS, APGAR, …) — shown on the
    *  live monitor. Observable data, never diagnosis-specific scores. */
   clinicalScores?: ClinicalScore[];
+  /** How the live monitor should draw this patient's lead II. */
+  ecg?: EcgPattern;
 }
 
 /** @deprecated kept as an alias — physiology config now lives in physiology.ts. */

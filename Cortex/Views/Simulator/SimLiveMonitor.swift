@@ -4,13 +4,21 @@ import SwiftUI
 // Simulator — animated "Live Monitor", drawn as ECG paper: a cream card with a
 // faint tomato millimetre grid, ink ECG, blue pleth and olive respiration traces,
 // and the readings in serif numbers underneath. Each trace's label sits on its own
-// line above the trace, so labels never collide with the waveform. ECG/Pleth
-// scroll at the live heart rate and RESP at the respiratory rate. The paper stays
+// line above the trace, so labels never collide with the waveform. The traces
+// sweep left to right like a bedside monitor and are true to the paper: 25 mm/s
+// and 10 mm/mV (one large square = 0.2 s = 0.5 mV); RESP runs at 6.25 mm/s.
+// The rhythm comes from the case (Shared/Logic/ECGWaveform.swift). The paper stays
 // light in dark mode too (it reads as a printed strip).
 // =============================================================================
 
+/// Points per millimetre of ECG paper.
+private let mm: CGFloat = 5
+
 struct SimLiveMonitor: View {
     let vitals: SimVitals
+    var ecg = ECGPattern()
+
+    @State private var signal = MonitorSignal()
 
     private let grid  = CX.tomato
     private let inkC  = CX.inkFixed
@@ -23,20 +31,31 @@ struct SimLiveMonitor: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text("LEAD II · 25 mm/s").font(.system(size: 10, weight: .bold)).kerning(1.2)
+                Text("LEAD II · 25 mm/s · 10 mm/mV").font(.system(size: 10, weight: .bold)).kerning(1.0)
                     .foregroundStyle(inkC.opacity(0.55))
                 Spacer()
                 MonitorLivePill()
             }
             .padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 6)
 
-            VStack(spacing: 0) {
-                lane("ECG",   inkC,    hr, SimWave.ecg,   height: 58)
-                lane("PLETH", CX.blue, hr, SimWave.pleth, height: 44)
-                lane("RESP",  CX.olive, rr, SimWave.resp, height: 44)
+            TimelineView(.animation(minimumInterval: 1.0 / 60.0)) { timeline in
+                let now = timeline.date.timeIntervalSinceReferenceDate
+                VStack(spacing: 0) {
+                    // 1.35 mV above the baseline, 0.45 mV below it.
+                    lane("ECG", inkC, now, mmPerSecond: 25, height: 18 * mm, step: 0.5) { t, _ in
+                        (1.35 - signal.ecg(at: t)) * 10 * mm
+                    }
+                    lane("PLETH", CX.blue, now, mmPerSecond: 25, height: 44, step: 1.5) { t, h in
+                        h * (0.90 - 0.72 * signal.pleth(at: t))
+                    }
+                    lane("RESP", CX.olive, now, mmPerSecond: 6.25, height: 40, step: 1.5) { t, h in
+                        h * (0.86 - 0.68 * signal.resp(at: t))
+                    }
+                }
             }
             .padding(.bottom, 4)
             .background(PaperGrid(color: grid))
+            .accessibilityHidden(true)
 
             HStack(spacing: 0) {
                 num("HR",   vitals.hr.map(String.init) ?? "–",   "bpm",  CX.tomato)
@@ -56,12 +75,45 @@ struct SimLiveMonitor: View {
     }
 
     /// One labelled trace: the label on its own line, the waveform beneath it.
-    private func lane(_ label: String, _ color: Color, _ bpm: Double,
-                      _ shape: @escaping (Double) -> Double, height: CGFloat) -> some View {
+    /// The trace stands still while a small gap sweeps across it, writing the newest
+    /// second behind it, so the waves can be read against the squares.
+    private func lane(_ label: String, _ color: Color, _ now: Double, mmPerSecond: Double,
+                      height: CGFloat, step: CGFloat,
+                      y: @escaping (_ time: Double, _ height: CGFloat) -> CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             Text(label).font(.system(size: 9, weight: .bold)).kerning(0.6).foregroundStyle(grid)
                 .padding(.leading, 10).padding(.top, 6)
-            WaveLane(color: color, bpm: bpm, shape: shape, lineWidth: 2, height: height)
+            Canvas { ctx, size in
+                guard size.width > 1 else { return }
+                let speed = mmPerSecond * mm                       // points per second
+                let sweep = size.width / speed                     // seconds across the paper
+                // The slowest lane (RESP) needs the longest memory; all three share it.
+                signal.advance(to: now, history: size.width / (6.25 * mm), pattern: ecg, hr: hr, rr: rr)
+                let start = (now / sweep).rounded(.down) * sweep
+                let head = (now - start) * speed
+                let gap: CGFloat = 16
+
+                func trace(from a: CGFloat, to b: CGFloat, began: Double) -> Path {
+                    var path = Path()
+                    var x = a, first = true
+                    while x <= b {
+                        let pt = CGPoint(x: x, y: y(began + x / speed, size.height))
+                        if first { path.move(to: pt); first = false } else { path.addLine(to: pt) }
+                        x += step
+                    }
+                    return path
+                }
+                let style = StrokeStyle(lineWidth: 1.7, lineCap: .round, lineJoin: .round)
+                ctx.stroke(trace(from: 0, to: head, began: start), with: .color(color), style: style)
+                // Start the older part on a whole step so its points never shift.
+                let oldFrom = ((head + gap) / step).rounded(.up) * step
+                if oldFrom < size.width {
+                    ctx.stroke(trace(from: oldFrom, to: size.width, began: start - sweep), with: .color(color.opacity(0.8)), style: style)
+                }
+                let tip = CGPoint(x: head, y: y(now, size.height))
+                ctx.fill(Path(ellipseIn: CGRect(x: tip.x - 2.6, y: tip.y - 2.6, width: 5.2, height: 5.2)), with: .color(color))
+            }
+            .frame(height: height)
         }
     }
 
@@ -95,7 +147,7 @@ private struct PaperGrid: View {
     var color: Color
     var body: some View {
         Canvas { ctx, size in
-            let s: CGFloat = 6
+            let s = mm
             var minor = Path(), major = Path()
             var i = 0
             var x: CGFloat = 0
@@ -114,67 +166,5 @@ private struct PaperGrid: View {
             ctx.stroke(minor, with: .color(color.opacity(0.08)), lineWidth: 0.5)
             ctx.stroke(major, with: .color(color.opacity(0.20)), lineWidth: 0.8)
         }
-    }
-}
-
-// MARK: - One scrolling waveform lane
-
-struct WaveLane: View {
-    let color: Color
-    let bpm: Double
-    let shape: (Double) -> Double
-    var lineWidth: CGFloat = 1.8
-    var height: CGFloat = 56
-
-    var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
-            Canvas { ctx, size in
-                let now = timeline.date.timeIntervalSinceReferenceDate
-                let cyclesAcross = max(2.0, bpm / 22.0)          // ~beats visible across the lane
-                let scroll = now * max(0.2, bpm / 60.0)          // cycles/second
-                let midY = size.height * 0.52
-                let amp = size.height * 0.38
-                var path = Path()
-                let steps = max(2, Int(size.width))
-                for i in 0...steps {
-                    let x = Double(i)
-                    var phase = (x / Double(size.width)) * cyclesAcross - scroll
-                    phase = phase - floor(phase)                 // wrap to [0,1)
-                    let y = midY - shape(phase) * amp
-                    if i == 0 { path.move(to: CGPoint(x: x, y: y)) }
-                    else { path.addLine(to: CGPoint(x: x, y: y)) }
-                }
-                ctx.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round))
-            }
-        }
-        .frame(height: height)
-        .padding(.horizontal, 4)
-    }
-}
-
-// MARK: - Waveform shapes (phase 0→1 → amplitude −1…1)
-
-enum SimWave {
-    /// A P-QRS-T complex.
-    static func ecg(_ p: Double) -> Double {
-        switch p {
-        case ..<0.10:  return 0.14 * sin(p / 0.10 * .pi)          // P
-        case ..<0.17:  return 0
-        case ..<0.20:  return -0.18                                // Q
-        case ..<0.235: return 1.0                                  // R
-        case ..<0.27:  return -0.34                                // S
-        case ..<0.45:  return 0
-        case ..<0.68:  return 0.26 * sin((p - 0.45) / 0.23 * .pi)  // T
-        default:       return 0
-        }
-    }
-    /// Smooth respiratory sine.
-    static func resp(_ p: Double) -> Double { sin(p * 2 * .pi) }
-    /// Photoplethysmograph pulse: fast upstroke, dicrotic notch, slow decay.
-    static func pleth(_ p: Double) -> Double {
-        let up = 0.18
-        if p < up { return sin(p / up * .pi / 2) }
-        let d = (p - up) / (1 - up)
-        return cos(d * .pi / 2) * (1 - 0.18 * sin(d * .pi * 3)) * 0.95
     }
 }

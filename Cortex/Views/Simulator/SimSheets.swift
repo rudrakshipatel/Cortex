@@ -45,7 +45,7 @@ struct SimMonitorSheet: View {
                         // Animated ICU live monitor.
                         VStack(alignment: .leading, spacing: 10) {
                             Text("LIVE MONITOR").font(Sim.mono(10, .semibold)).foregroundStyle(Sim.faint).tracking(1.5)
-                            SimLiveMonitor(vitals: m.vitals)
+                            SimLiveMonitor(vitals: m.vitals, ecg: m.ecg)
                         }
                         // Generalised scores the case states (GCS, APGAR, …).
                         if !m.scores.isEmpty {

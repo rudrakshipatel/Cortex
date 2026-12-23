@@ -19,6 +19,7 @@ import type { InvestigationOrderOutcome } from "./engine.ts";
 import type { ModelRouter, ModelRequest, ModelCallLog } from "./model_router.ts";
 import type { SimStore } from "./store.ts";
 import type { CaseRubric } from "./scoring.ts";
+import type { EcgPattern } from "./ecg.ts";
 import type { MedicationOrder, MedicationEvaluation } from "./pharmacology.ts";
 import { classifyIntent, type StudentIntent } from "./intent.ts";
 
@@ -97,6 +98,8 @@ export interface MonitorSnapshot {
   /** Generalised bedside scores the case states (GCS, APGAR, AVPU, pain, NEWS2,
    *  BMI …), shown under the Live Monitor. GCS / pain follow the live vitals. */
   scores: { name: string; value: string; max?: number; detail?: string }[];
+  /** How to draw lead II on the live monitor (drawing data only, no case text). */
+  ecg?: EcgPattern;
   /** Chronological, student-facing event stream for the Chart's Timeline —
    *  ordered exactly as things happened (by event seq), so a question asked
    *  last appears last. */
@@ -147,6 +150,7 @@ export class Orchestrator {
       conversation: this.conversation().map((t) => ({ speaker: t.speaker, text: t.text })),
       timeline: this.buildTimeline(),
       scores: this.liveScores(),
+      ecg: this.engine.getCaseTruth().ecg,
     };
   }
 

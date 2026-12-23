@@ -64,6 +64,8 @@ struct SimMonitor {
     var patientName: String
     var chiefComplaint: String
     var vitals: SimVitals
+    /// How to draw the ECG; a normal rhythm when the server doesn't say.
+    var ecg: ECGPattern
     var timeElapsedMin: Int
     var status: String
     var examFindings: [SimMonitorRow]
@@ -88,6 +90,7 @@ struct SimMonitor {
         patientName = d["patientName"] as? String ?? ""
         chiefComplaint = d["chiefComplaint"] as? String ?? ""
         vitals = SimVitals(d["vitals"] as? [String: Any] ?? [:])
+        ecg = ECGPattern(d["ecg"] as? [String: Any])
         timeElapsedMin = (d["timeElapsedMin"] as? Int) ?? 0
         status = d["status"] as? String ?? ""
         examFindings = (d["examFindings"] as? [[String: Any]] ?? []).map {
