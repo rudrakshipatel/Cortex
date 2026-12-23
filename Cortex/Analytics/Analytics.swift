@@ -65,6 +65,13 @@ enum Analytics {
         PostHogSDK.shared.capture(event, properties: props.isEmpty ? nil : props)
     }
 
+    /// Record an event and set person properties that are never overwritten later
+    /// (e.g. where the user first came from).
+    static func setOnce(_ event: String, _ props: [String: Any]) {
+        guard started else { return }
+        PostHogSDK.shared.capture(event, properties: props, userPropertiesSetOnce: props)
+    }
+
     /// Tie subsequent events to a stable user id (the Supabase user id). Call on
     /// sign-in / cold launch with a restored session.
     static func identify(_ id: String?, _ props: [String: Any] = [:]) {

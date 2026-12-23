@@ -12,6 +12,7 @@
 	<array>
 		<string>applinks:cortexcases.com</string>
 		<string>applinks:www.cortexcases.com</string>
+		<string>applinks:curion.onelink.me</string>
 		<string>webcredentials:example.com</string>
 	</array>
 </dict>

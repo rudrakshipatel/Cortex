@@ -40,7 +40,11 @@ struct OnboardingFlow: View {
         .animation(.easeOut(duration: 0.38), value: step)
         // Analytics: one screen per onboarding step.
         .onAppear { Analytics.screen("Onboarding · \(step.name)") }
-        .onChange(of: step) { _, s in Analytics.screen("Onboarding · \(s.name)") }
+        .onChange(of: step) { _, s in
+            Analytics.screen("Onboarding · \(s.name)")
+            // Ask before the paywall, so a trial started there can be matched to an ad.
+            if s == .plan { Task { await Attribution.requestPermission() } }
+        }
         // Returning user: sign in, load their account, go straight in.
         .sheet(isPresented: $showSignIn) {
             AppBackground {

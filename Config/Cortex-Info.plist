@@ -13,6 +13,8 @@
 			</array>
 		</dict>
 	</array>
+	<key>AppsFlyerDevKey</key>
+	<string>$(APPSFLYER_DEV_KEY)</string>
 	<key>CurionStagingAnonKey</key>
 	<string>$(CURION_STAGING_ANON_KEY)</string>
 	<key>CurionStagingProjectRef</key>
@@ -21,6 +23,10 @@
 	<string>$(CURION_STAGING_REVENUECAT_KEY)</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
+	<key>NSAdvertisingAttributionReportEndpoint</key>
+	<string>https://appsflyer-skadnetwork.com/</string>
+	<key>NSUserTrackingUsageDescription</key>
+	<string>This helps us see which ads bring people to Curion, so we can reach more medical learners.</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>remote-notification</string>

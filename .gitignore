@@ -39,3 +39,6 @@ node_modules/
 
 # Per-developer staging backend config (Debug builds) — never commit
 Config/Staging.local.xcconfig
+
+# AppsFlyer dev key (paste it in locally; never commit)
+Config/AppsFlyer.xcconfig

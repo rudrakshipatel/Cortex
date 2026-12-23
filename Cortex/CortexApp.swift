@@ -21,6 +21,8 @@ struct CortexApp: App {
         Telemetry.sink = { Analytics.capture($0, $1) }
         // Haptics / sounds (Me ▸ Feedback). Only the player app turns this on.
         Feedback.isEnabled = true
+        // AppsFlyer attribution (no-op until a Dev Key is set in Config/AppsFlyer.xcconfig).
+        Attribution.configure()
     }
 
     var body: some Scene {
@@ -56,6 +58,7 @@ struct CortexApp: App {
                 // user activity when the app is already running, and as a plain
                 // URL open on a cold launch — handle both.
                 .onOpenURL { url in
+                    Attribution.handle(url)
                     // Home Screen / Lock Screen widget taps (curion://…).
                     if let route = WidgetRoute(url: url) {
                         WidgetRouter.debugLog("open url \(url.absoluteString) → \(route)")
@@ -64,6 +67,7 @@ struct CortexApp: App {
                     if let link = CortexLink.parse(url) { app.pendingLink = link }
                 }
                 .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
+                    Attribution.handle(activity)
                     if let url = activity.webpageURL, let link = CortexLink.parse(url) {
                         app.pendingLink = link
                     }
@@ -134,6 +138,7 @@ struct RootView: View {
         // PostHog (person properties `email` / `name`).
         .task(id: contactKey) {
             await storeManager.identify(sb.userId)
+            Attribution.setUser(sb.userId)
             guard let uid = sb.userId, !uid.isEmpty else { return }
             let email = sb.userEmail, name = sb.accountDisplayName
             Analytics.identify(uid, ["email": email ?? "", "name": name ?? ""])

@@ -1,6 +1,15 @@
 {
-  "originHash" : "0ca9b2a82ccec5ae57125417398726db01e887112ab60bc20d4ab8af8acf3701",
+  "originHash" : "25b02473e873e2bec8e2e481e1288fc20ed3243e21e94d340938debe58b4c18b",
   "pins" : [
+    {
+      "identity" : "appsflyerframework",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/AppsFlyerSDK/AppsFlyerFramework",
+      "state" : {
+        "revision" : "f0a438c1031fa4d0ebd2bb2e7dc715da43663f84",
+        "version" : "7.1.0"
+      }
+    },
     {
       "identity" : "posthog-ios",
       "kind" : "remoteSourceControl",

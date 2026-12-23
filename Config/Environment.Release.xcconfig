@@ -5,3 +5,6 @@
 CURION_STAGING_PROJECT_REF =
 CURION_STAGING_ANON_KEY =
 CURION_STAGING_REVENUECAT_KEY =
+
+// AppsFlyer dev key (blank = off; file is git-ignored).
+#include? "AppsFlyer.xcconfig"
