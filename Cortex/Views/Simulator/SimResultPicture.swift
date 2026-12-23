@@ -1,16 +1,27 @@
 import SwiftUI
 import UIKit
 
-/// A result with a picture: the picture alone first, so the player reads it themselves;
-/// "Reveal finding" then shows the written finding.
+/// An ECG or scan result: the picture alone first, so the player reads it themselves.
+/// "Reveal findings", at the bottom right under it, then shows the written finding.
 struct SimPictureResult: View {
     @ObservedObject var store: SimulatorStore
     let row: SimMonitorRow
 
+    private var isECG: Bool { row.pictureType == "ecg" }
+    private var revealed: Bool { store.revealedFindings.contains(row.name) }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if let url = row.imageURL { SimResultPicture(url: url, name: row.name, isECG: row.imageType == "ecg") }
-            if store.revealedFindings.contains(row.name) {
+            picture
+            HStack(alignment: .center, spacing: 12) {
+                if row.imageURL != nil || store.investigationImages[row.name] != nil {
+                    Text(isECG ? "Illustration, not a real tracing" : "AI illustration, not a real scan")
+                        .font(Sim.mono(9)).foregroundStyle(Sim.faint)
+                }
+                Spacer(minLength: 0)
+                if !revealed { revealButton }
+            }
+            if revealed {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(row.abnormal || row.critical ? "ABNORMAL" : "NORMAL").font(Sim.mono(9, .bold))
                         .foregroundStyle(row.critical ? Sim.danger : (row.abnormal ? Sim.warn : Sim.ok))
@@ -18,61 +29,99 @@ struct SimPictureResult: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .transition(.opacity)
-            } else {
-                Button { withAnimation(.easeOut(duration: 0.2)) { _ = store.revealedFindings.insert(row.name) } } label: {
-                    Label("Reveal finding", systemImage: "eye").font(.system(size: 14, weight: .semibold)).foregroundStyle(Sim.text)
-                        .padding(.horizontal, 16).frame(minHeight: 44)
-                        .background(Sim.card, in: Capsule())
-                        .overlay(Capsule().stroke(Sim.text.opacity(0.35), lineWidth: 1.5))
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .accessibilityHint("Shows the written finding for \(row.name)")
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
+
+    @ViewBuilder private var picture: some View {
+        if let url = row.imageURL {
+            SimStoredPicture(url: url, name: row.name)
+        } else if let image = store.investigationImages[row.name].flatMap(UIImage.init(data:)) {
+            SimPicture(image: image, name: row.name)
+        } else if isECG {
+            // An image model can't draw a true 12-lead ECG: only Curion Admin makes one.
+            SimPictureBox { Label("There's no picture of this ECG yet.", systemImage: "waveform.path.ecg") }
+        } else if store.imageFailed.contains(row.name) {
+            Button { store.imageFailed.remove(row.name) } label: {
+                SimPictureBox { Label("Couldn't make the picture. Tap to try again.", systemImage: "arrow.clockwise") }
+            }.buttonStyle(.plain)
+        } else {
+            SimPictureBox { ProgressView(); Text("Getting the picture…") }
+                .task { await store.imageFor(row) }
+        }
+    }
+
+    private var revealButton: some View {
+        Button { withAnimation(.easeOut(duration: 0.2)) { _ = store.revealedFindings.insert(row.name) } } label: {
+            Label("Reveal findings", systemImage: "eye").font(.system(size: 14, weight: .semibold)).foregroundStyle(Sim.text)
+                .fixedSize()
+                .padding(.horizontal, 16).frame(minHeight: 44)
+                .background(Sim.card, in: Capsule())
+                .overlay(Capsule().stroke(Sim.text.opacity(0.35), lineWidth: 1.5))
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Shows the written findings of \(row.name)")
+    }
 }
 
-/// The stored picture of a result (an ECG or a scan). Tap to open it full screen and zoom.
-struct SimResultPicture: View {
-    let url: URL
+/// Holds the picture's place while there is none to show.
+private struct SimPictureBox<Content: View>: View {
+    @ViewBuilder let content: Content
+    var body: some View {
+        VStack(spacing: 10) { content }
+            .font(Sim.title(13, .semibold)).foregroundStyle(Sim.dim).multilineTextAlignment(.center)
+            .padding(16).frame(maxWidth: .infinity, minHeight: 150)
+            .background(Sim.card, in: RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Sim.hair, lineWidth: 1))
+    }
+}
+
+/// Tap to open it full screen and zoom.
+private struct SimPicture: View {
+    let image: UIImage
     let name: String
-    let isECG: Bool
-    @State private var image: UIImage?
-    @State private var failed = false
-    @State private var attempt = 0
     @State private var open = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            if let image {
-                Button { open = true } label: {
-                    Image(uiImage: image).resizable().scaledToFit()
-                        .frame(maxWidth: .infinity, maxHeight: 300)
-                        .clipShape(RoundedRectangle(cornerRadius: 12))
-                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Sim.hair, lineWidth: 1))
+        Button { open = true } label: {
+            Image(uiImage: image).resizable().scaledToFit()
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12).stroke(Sim.hair, lineWidth: 1))
+                .overlay(alignment: .topTrailing) {
+                    Image(systemName: "arrow.up.left.and.arrow.down.right").font(.system(size: 12, weight: .bold)).foregroundStyle(.white)
+                        .frame(width: 30, height: 30).background(.black.opacity(0.45), in: Circle()).padding(8)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Picture of \(name). Opens full screen.")
-                Text((isECG ? "Illustration, not a real tracing" : "AI illustration, not a real scan") + " · tap to zoom")
-                    .font(Sim.mono(9)).foregroundStyle(Sim.faint)
+                .frame(maxWidth: .infinity, maxHeight: 380)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Picture of \(name). Opens full screen.")
+        .fullScreenCover(isPresented: $open) { SimPictureViewer(image: image, name: name) }
+    }
+}
+
+/// The case's own stored picture of a result.
+private struct SimStoredPicture: View {
+    let url: URL
+    let name: String
+    @State private var image: UIImage?
+    @State private var failed = false
+    @State private var attempt = 0
+
+    var body: some View {
+        Group {
+            if let image {
+                SimPicture(image: image, name: name)
             } else if failed {
                 Button { failed = false; attempt += 1 } label: {
-                    Label("Couldn't load the picture. Tap to try again.", systemImage: "arrow.clockwise")
-                        .font(Sim.mono(10)).foregroundStyle(Sim.dim)
+                    SimPictureBox { Label("Couldn't load the picture. Tap to try again.", systemImage: "arrow.clockwise") }
                 }.buttonStyle(.plain)
             } else {
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    Text("Loading picture…").font(Sim.mono(10)).foregroundStyle(Sim.faint)
-                }
+                SimPictureBox { ProgressView(); Text("Getting the picture…") }
             }
         }
         .task(id: attempt) { await load() }
-        .fullScreenCover(isPresented: $open) {
-            if let image { SimPictureViewer(image: image, name: name) }
-        }
     }
 
     private func load() async {

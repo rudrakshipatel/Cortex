@@ -71,7 +71,8 @@ struct SimChartSheet: View {
         }
     }
 
-    // Imaging: a result with a stored picture shows the picture first; others show their text.
+    // Imaging: the picture first, the written finding only when asked for. Anything here
+    // without a picture to read (still pending, "Not indicated") shows its text.
     private var imagingTab: some View {
         Group {
             if imagingResults.isEmpty { emptyState("No imaging ordered yet.") }
@@ -79,48 +80,18 @@ struct SimChartSheet: View {
                 VStack(spacing: 0) {
                     ForEach(imagingResults) { r in
                         VStack(alignment: .leading, spacing: 8) {
-                            HStack {
-                                Text(r.name).font(Sim.title(15, .bold)).foregroundStyle(Sim.text)
-                                Spacer()
-                                if r.imageURL == nil {
-                                    Text(r.abnormal || r.critical ? "ABNORMAL" : "NORMAL").font(Sim.mono(9, .bold))
-                                        .foregroundStyle(r.critical ? Sim.danger : (r.abnormal ? Sim.warn : Sim.ok))
-                                }
-                            }
-                            if r.imageURL != nil {
+                            Text(r.name).font(Sim.title(15, .bold)).foregroundStyle(Sim.text)
+                            if r.pictureType != nil {
                                 SimPictureResult(store: store, row: r)
                             } else {
-                                Text(r.value).font(Sim.title(14)).foregroundStyle(r.critical ? Sim.danger : (r.abnormal ? Sim.warn : Sim.dim))
-                                imagingImage(r)
+                                Text(r.pending ? "Not ready yet." : r.value).font(Sim.title(14)).foregroundStyle(Sim.dim)
                             }
-                        }.padding(.vertical, 11)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 11)
                         Divider().overlay(Sim.hair)
                     }
                 }
             }
-        }
-    }
-
-    @ViewBuilder private func imagingImage(_ r: SimMonitorRow) -> some View {
-        // Results without a stored picture: only real abnormal imaging (CT/MRI/X-ray/US) gets
-        // an AI illustration — the engine flags those with imageRequired. ECG/labs are then
-        // text-only (an image model can't draw a valid 12-lead ECG), so never request one.
-        if !r.imageRequired {
-            EmptyView()
-        } else if let data = store.investigationImages[r.name], let ui = UIImage(data: data) {
-            VStack(alignment: .leading, spacing: 4) {
-                Image(uiImage: ui).resizable().scaledToFit()
-                    .frame(maxWidth: .infinity, maxHeight: 240)
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
-                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(Sim.hair, lineWidth: 1))
-                Text("AI illustration — not a real scan").font(Sim.mono(9)).foregroundStyle(Sim.faint)
-            }
-        } else if !store.imageFailed.contains(r.name) {
-            HStack(spacing: 8) {
-                ProgressView().controlSize(.small)
-                Text("Generating image…").font(Sim.mono(10)).foregroundStyle(Sim.faint)
-            }
-            .task { await store.imageFor(r.name, result: r.value, prompt: r.imagePrompt) }
         }
     }
 
@@ -183,8 +154,8 @@ struct SimChartSheet: View {
     // MARK: Derived data
     private func classify(_ name: String) -> (cat: String, sub: String) {
         if let it = SIM_ORDER_CATALOG.first(where: { $0.name.lowercased() == name.lowercased() }) { return (it.category, it.sub) }
+        if SimResultImages.type(for: name) != nil { return ("Imaging", "") }
         let l = name.lowercased()
-        if ["x-ray", "ct", "mri", "ultrasound", "echo", "doppler", "scan", "angiogram", "radiograph", "ecg"].contains(where: l.contains) { return ("Imaging", "") }
         if ["culture", "pcr", "swab", "csf", "gram", "serolog"].contains(where: l.contains) { return ("Labs", "Microbiology") }
         return ("Labs", "Chemistry")
     }
@@ -192,7 +163,7 @@ struct SimChartSheet: View {
     /// inferred "barium swallow" → xray lands in Imaging), else fall back to the
     /// name heuristic for authored/standard results.
     private func catFor(_ r: SimMonitorRow) -> String {
-        if r.imageURL != nil { return "Imaging" }
+        if r.pictureType != nil { return "Imaging" }
         switch r.category?.lowercased() {
         case "xray", "ct", "mri", "ultrasound", "ecg": return "Imaging"
         case "bloods", "urine", "micro", "other":      return "Labs"

@@ -68,7 +68,7 @@ final class SimulatorStore: ObservableObject {
     @Published var investigationResults: [String: String] = [:] // key → result
     /// Ordered test → what the case calls that result ("12-lead ECG" → "12-Lead Electrocardiogram").
     @Published var resultNames: [String: String] = [:]
-    /// Results with a picture show only the picture until the player asks for the written finding.
+    /// ECGs and scans show only the picture until the player asks for the written finding.
     @Published var revealedFindings: Set<String> = []
     @Published var diagnosisChoice: String?
     @Published var diagnosisCorrect: Bool?
@@ -946,6 +946,7 @@ final class SimulatorStore: ObservableObject {
     }
 
     private func replyText(_ resp: [String: Any]?) -> String? {
+        if let look = SimPictureFinding.reply(resp) { return look }
         guard let r = (resp?["reply"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
               !r.isEmpty else { return nil }
         return r
@@ -982,27 +983,32 @@ final class SimulatorStore: ObservableObject {
         }
     }
 
-    /// The result of an ordered test, when the case has a picture of it.
+    /// The result of an ordered ECG or scan, which is read from its picture.
     func pictureResult(for key: String) -> SimMonitorRow? {
         guard investigationResults[key] != nil else { return nil }
         let name = resultNames[key] ?? key
-        return monitor?.investigations.first { $0.name == name && $0.imageURL != nil }
+        return monitor?.investigations.first { $0.name == name && $0.pictureType != nil }
     }
 
-    /// Pictured results whose written finding the player hasn't asked for yet.
+    /// ECGs and scans whose written finding the player hasn't asked for yet.
     var hiddenFindings: Set<String> {
-        Set((monitor?.investigations ?? []).filter { $0.imageURL != nil }.map(\.name)).subtracting(revealedFindings)
+        Set((monitor?.investigations ?? []).filter { $0.pictureType != nil }.map(\.name)).subtracting(revealedFindings)
     }
 
-    /// Fetch (once, cached) an illustrative image for an imaging result. `prompt`
-    /// is the Investigation Result Engine's structured imageGenerationPrompt (for
-    /// an abnormal scan) — used verbatim by the server for an accurate picture;
-    /// nil falls back to a generic illustration built from the result text.
-    func imageFor(_ name: String, result: String, prompt: String? = nil) async {
+    /// Fetch (once, cached) an illustration of a scan that has no stored picture. Normal
+    /// scans get one too: a missing picture would give the answer away. Uses the engine's
+    /// own drawing instructions when it sent some.
+    func imageFor(_ row: SimMonitorRow) async {
+        let name = row.name
         guard investigationImages[name] == nil, !imageLoading.contains(name), !imageFailed.contains(name) else { return }
         imageLoading.insert(name)
-        if let data = await sb.simInvestigationImage(name: name, result: result, prompt: prompt,
-                                                     caseId: activeCase?.id, encounterId: encounterId), !data.isEmpty {
+        // Its own task: leaving the screen must not cancel a picture that is being made.
+        let data = await Task { [sb, caseId = activeCase?.id, encounterId] in
+            await sb.simInvestigationImage(name: name, result: row.value,
+                                           prompt: row.imagePrompt ?? SimPictureFinding.prompt(name: name, result: row.value),
+                                           caseId: caseId, encounterId: encounterId)
+        }.value
+        if let data, !data.isEmpty {
             investigationImages[name] = data
         } else {
             imageFailed.insert(name)

@@ -46,6 +46,10 @@ enum MarketingDemo {
                 ["name": "Cardiac Troponin I / High-Sensitivity Troponin", "result": "hs-Troponin I 6 ng/L (normal)", "abnormal": false],
                 ["name": "CBC, Comprehensive Metabolic Panel (BMP/CMP), Magnesium", "result": "Hb 13.4 g/dL · K⁺ 3.4 mmol/L (low) · Mg 0.68 mmol/L (low) · Creatinine normal", "abnormal": true],
                 ["name": "Thyroid Stimulating Hormone (TSH) & Free T4", "result": "TSH 1.9 mIU/L (normal)", "abnormal": false],
+            ] + (ProcessInfo.processInfo.environment["CX_SCAN_PICTURE"] == nil ? [] : [
+                ["name": "Chest X-ray", "result": "Hyperinflated lungs with low, flattened diaphragms.", "abnormal": true, "category": "xray"],
+                ["name": "CT Chest", "result": "Normal chest CT.", "abnormal": false, "category": "ct"],
+            ]) + [
                 ["name": "Portable Chest X-Ray", "result": "", "pending": true, "etaMin": 8],
             ],
             "differentials": ["Atrial fibrillation with RVR", "Atrial flutter", "SVT"],
@@ -101,6 +105,11 @@ enum MarketingDemo {
         s.encounterId = "demo-encounter"
         s.phase = .history
         s.monitor = SimMonitor(monitorDict)
+        // `CX_SCAN_PICTURE=<file url>`: a scan illustration that has already been made.
+        if let scan = ProcessInfo.processInfo.environment["CX_SCAN_PICTURE"].flatMap(URL.init(string:)), let d = try? Data(contentsOf: scan) {
+            s.investigationImages["Chest X-ray"] = d
+            s.investigationResults["Chest X-ray"] = "Result"
+        }
         if ProcessInfo.processInfo.environment["CX_ECG_PICTURE"] != nil {
             s.investigationResults["12-lead ECG"] = "Result"; s.resultNames["12-lead ECG"] = "12-Lead ECG"
         }

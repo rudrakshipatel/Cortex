@@ -37,11 +37,15 @@ enum SimResultImages {
 
     private static func has(_ pattern: String, _ s: String) -> Bool { s.range(of: pattern, options: .regularExpression) != nil }
 
+    /// A needle or a scope guided by imaging reports fluid, tissue or a camera view, not a scan.
+    static func isProcedure(_ name: String) -> Bool {
+        has(#"biops|aspirat|centesis|\bfna\b|guided|endoscop|colonoscop|\bercp\b"#, name.lowercased())
+    }
+
     /// What kind of picture an investigation gives, from its name; nil when it gives none.
     static func type(for name: String) -> String? {
         let n = name.lowercased()
-        // A needle or a scope guided by imaging reports fluid, tissue or a camera view, not a scan.
-        if has(#"biops|aspirat|centesis|\bfna\b|guided|endoscop|colonoscop|\bercp\b"#, n) { return nil }
+        if isProcedure(n) { return nil }
         if has(#"\becg\b|\bekg\b|electrocardio"#, n) { return "ecg" }
         if has(#"mammogra|tomosynthesis"#, n) { return "mammogram" }
         if has(#"\bpet\b|\bspect\b|scintigra|\braiu\b|\bhida\b|\bv/?q\b|bone scan|thyroid scan"#, n) { return "nuclear" }
