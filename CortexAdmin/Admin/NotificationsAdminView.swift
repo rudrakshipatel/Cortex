@@ -32,7 +32,8 @@ struct NotificationsAdminView: View {
     @State private var message = ""
     @State private var presetIndex = 0
     @State private var testOnly = true
-    @State private var confirming = false
+    /// The outcome of a send, shown in a centred pop-up (always visible, iPad too).
+    @State private var outcome: (title: String, text: String)?
     @State private var sending = false
     @State private var result: String?
     @State private var errorText: String?
@@ -104,7 +105,9 @@ struct NotificationsAdminView: View {
             Section {
                 Toggle("Test: only my devices", isOn: $testOnly)
                 Button {
-                    if testOnly { Task { await send() } } else { confirming = true }
+                    // One press sends. (The old confirmation appeared as a small bubble
+                    // at the top of the iPad screen and was easy to miss, so nothing went out.)
+                    Task { await send() }
                 } label: {
                     HStack {
                         Spacer()
@@ -151,11 +154,10 @@ struct NotificationsAdminView: View {
         }
         .navigationTitle("Notifications")
         .navigationBarTitleDisplayMode(.inline)
-        .confirmationDialog(confirmTitle, isPresented: $confirming, titleVisibility: .visible) {
-            Button("Send to everyone", role: .destructive) { Task { await send() } }
-            Button("Cancel", role: .cancel) {}
+        .alert(outcome?.title ?? "", isPresented: Binding(get: { outcome != nil }, set: { if !$0 { outcome = nil } })) {
+            Button("OK", role: .cancel) {}
         } message: {
-            Text("This can't be undone.")
+            Text(outcome?.text ?? "")
         }
         .onChange(of: kind) { _, k in
             result = nil; errorText = nil
@@ -176,10 +178,6 @@ struct NotificationsAdminView: View {
         case .update: "Tapping it opens Curion in the App Store (iPhone) or Google Play (Android)."
         case .rateUs: "Shows the rate-us banner inside the app. No notification is shown on the lock screen."
         }
-    }
-
-    private var confirmTitle: String {
-        kind == .rateUs ? "Show the rate-us banner to every user?" : "Send \"\(title.trimmed)\" to every user?"
     }
 
     /// Lock-screen style preview.
@@ -215,9 +213,13 @@ struct NotificationsAdminView: View {
             if !r.androidConfigured { lines.append("⚠️ Android push isn't set up yet (Firebase key missing).") }
             if kind == .rateUs && !testOnly { lines.append("Phones that are offline will see the banner next time they open Curion.") }
             result = lines.joined(separator: "\n")
+            outcome = (testOnly ? "Test sent" : "Sent to everyone", result ?? "")
+            // Back to test mode after a real send, so a second tap can't send it twice.
+            if !testOnly { testOnly = true }
             await loadHistory()
         } catch {
             errorText = error.localizedDescription
+            outcome = ("Not sent", error.localizedDescription)
         }
     }
 
