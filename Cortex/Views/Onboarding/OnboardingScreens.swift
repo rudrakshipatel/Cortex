@@ -3033,3 +3033,51 @@ struct OnbSignInScreen: View {
         .onAppear { withAnimation(.spring(response: 0.7, dampingFraction: 0.6).delay(0.2)) { tilt = true } }
     }
 }
+
+// MARK: - AMC exam mode activated (after the exam step)
+
+/// Shown only for goal "Pass a licensing exam" + exam "AMC Clinical" (never for
+/// university exams). Confirms the whole app switches to AMC stations.
+struct OnbAMCModeScreen: View {
+    let onBack: () -> Void
+    let onNext: () -> Void
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            OnbNav(progress: 0.60, onBack: onBack)
+            onbEm("AMC exam mode is *activated*.", size: 30)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 24).padding(.top, 26)
+                .onbRise(0, base: 0.05)
+            HStack(spacing: 8) {
+                Image(systemName: "checkmark.seal.fill").foregroundStyle(CX.olive)
+                Text("AMC Clinical selected").font(.system(size: 15, weight: .bold)).foregroundStyle(CX.ink)
+            }
+            .padding(.horizontal, 24).padding(.top, 10)
+            .onbRise(1, base: 0.05)
+
+            VStack(alignment: .leading, spacing: 12) {
+                point("timer", "AMC-style stations: 2 minutes' reading, then 8 minutes of timed tasks with a bell.")
+                point("person.2.fill", "A strict standardised patient, and an examiner who gives only the findings you ask for.")
+                point("checklist", "Marked like the AMC: domains, key steps and a global rating — pass is 4 out of 7.")
+                point("chart.bar.fill", "Separate AMC progress. Switch exam mode off any time in Me.")
+                point("crown.fill", "Exam mode is part of Curion Pro.")
+            }
+            .padding(.horizontal, 24).padding(.top, 22)
+            .onbRise(2, base: 0.1)
+
+            Spacer(minLength: 8)
+            DoctorFigure("Doctor_Idea", height: 190)
+                .frame(maxWidth: .infinity)
+                .onbPop(0.3, from: 0.8)
+            OnbCTA(title: "Continue", action: onNext).padding(.bottom, 10).onbRise(4, base: 0.4)
+        }
+    }
+
+    private func point(_ icon: String, _ text: String) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: icon).font(.system(size: 15, weight: .bold)).foregroundStyle(CX.tomato).frame(width: 22)
+            Text(text).font(.system(size: 15.5, weight: .medium)).foregroundStyle(CX.ink)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}

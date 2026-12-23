@@ -6,6 +6,23 @@ enum FeatureFlags {
     /// MCQ tab — hidden for this release (code kept). Flip to `true` to bring
     /// back the tab, its FAQ, the paywall row and the launch sync.
     static let mcqEnabled = false
+    /// AMC exam mode (Me ▸ Exam mode, onboarding "AMC Clinical"). Backend deployed
+    /// 2026-12-20. ON in test (Debug) builds so it can be tried on a device from
+    /// Xcode; OFF in App Store (Release) builds until the owner says to release it.
+    static var examModeEnabled: Bool {
+        #if DEBUG
+        return true
+        #else
+        return false
+        #endif
+    }
+}
+
+extension AppState {
+    /// The whole app switches to AMC stations (Home · Simulator · Me).
+    var amcExamActive: Bool {
+        return FeatureFlags.examModeEnabled && examMode.isAMC
+    }
 }
 
 struct MainTabView: View {
@@ -25,6 +42,10 @@ struct MainTabView: View {
     @State private var linkFailed = false
     /// The Simulator's data, shared by the Home and Simulator tabs.
     @StateObject private var simStore = SimulatorStore()
+    /// AMC exam mode's stations + attempts (separate from the simulator).
+    @StateObject private var amcStore = AMCStore()
+    /// Set by Home's AMC card — the Simulator tab opens that station.
+    @State private var amcDeepLink: AMCStation?
     /// Set by Home's "See My Patient" — the Simulator tab opens that case.
     @State private var simDeepLink: SimCase?
     /// True while the visible tab shows a page that asks for the full screen
@@ -60,6 +81,12 @@ struct MainTabView: View {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { simDeepLink = c }
     }
 
+    private func openStation(_ s: AMCStation) {
+        visited.insert(1)
+        withAnimation(.spring(response: 0.38, dampingFraction: 0.78)) { tab = 1 }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { amcDeepLink = s }
+    }
+
     private func syncWidgets() { WidgetSync.update(app: app, sim: simStore) }
 
     private func go(_ t: Int) {
@@ -77,9 +104,10 @@ struct MainTabView: View {
         case .simulator:
             simDeepLink = nil            // land on the Simulator home, not a case left open earlier
             go(1)
-        case .practice:  go(2)
+        case .practice:  go(app.amcExamActive ? 0 : 2)   // no Practice tab in exam mode
         case .me:        go(4)
         case .simSpecialty(let name):
+            if app.amcExamActive { amcDeepLink = nil; go(1); return }
             Task {
                 if simStore.cases.isEmpty { await simStore.loadCases() }
                 // Mid-encounter: never pull the player out of their patient.
@@ -96,6 +124,7 @@ struct MainTabView: View {
                 openPatient(pick)
             }
         case .simCase(let id):
+            if app.amcExamActive { go(0); return }
             Task {
                 if simStore.cases.isEmpty { await simStore.loadCases() }
                 guard let c = simStore.cases.first(where: { $0.id == id }) else { go(1); return }
@@ -110,9 +139,14 @@ struct MainTabView: View {
         // or advances — reads only inside modifier closures aren't tracked reliably.
         let _ = (coach.isActive, coach.index)
         return ZStack {
-            tabContent(0, HomeDashboardView(store: simStore, onSeePatient: openPatient, coach: coach).trackScreen("Home"))
-            tabContent(1, SimulatorView(store: simStore, coach: coach, deepLink: $simDeepLink).trackScreen("Simulator"))
-            tabContent(2, PracticeView(coach: coach).trackScreen("Practice"))
+            tabContent(0, HomeDashboardView(store: simStore, onSeePatient: openPatient, coach: coach,
+                                            amc: amcStore, onSeeStation: openStation).trackScreen("Home"))
+            if app.amcExamActive {
+                tabContent(1, AMCSimulatorView(amc: amcStore, coach: coach, deepLink: $amcDeepLink).trackScreen("AMC Simulator"))
+            } else {
+                tabContent(1, SimulatorView(store: simStore, coach: coach, deepLink: $simDeepLink).trackScreen("Simulator"))
+                tabContent(2, PracticeView(coach: coach).trackScreen("Practice"))
+            }
             if FeatureFlags.mcqEnabled { tabContent(3, MCQView().trackScreen("MCQ")) }
             tabContent(4, MeView().trackScreen("Me"))
         }
@@ -120,7 +154,7 @@ struct MainTabView: View {
         // precise, anchorable spotlight target for the tour.
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if !hideTabBar || coach.isActive {
-                CortexTabBar(selection: $tab, enabled: !coach.isActive)
+                CortexTabBar(selection: $tab, enabled: !coach.isActive, examMode: app.amcExamActive)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
@@ -142,7 +176,22 @@ struct MainTabView: View {
             else { withAnimation(.easeInOut(duration: 0.3)) { tab = 0; visited.insert(0) } }
         }
         // Start the tour once per signed-in user, after first layout settles.
+        // Exam mode switched on/off: never sit on the hidden Practice tab, and
+        // show the shorter exam-mode tour once.
+        .onChange(of: app.amcExamActive) { _, on in
+            coach.examMode = on
+            if on && tab == 2 { go(0) }
+            if on { DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { _ = coach.startIfNeeded() } }
+        }
         .onAppear {
+            #if DEBUG
+            // Local AMC preview: start in AMC exam mode (on this device only).
+            if AMCDemo.on && !app.examMode.isAMC {
+                let month = ExamModeState.monthFormatter.string(from: Calendar.current.date(byAdding: .month, value: 4, to: Date()) ?? Date())
+                app.examMode = ExamModeState(on: true, exam: ExamModeState.amc, month: month)
+            }
+            #endif
+            coach.examMode = app.amcExamActive
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { _ = coach.startIfNeeded() }
             // Rate-us banner may show once the tab UI is up and no tour is running.
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { RateUsCenter.shared.mainReady = !coach.isActive }

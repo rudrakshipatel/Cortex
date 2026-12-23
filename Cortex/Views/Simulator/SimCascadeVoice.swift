@@ -294,6 +294,15 @@ final class SimCascadeVoice: NSObject, AVAudioPlayerDelegate {
         if queueActive { advanceQueue() } else { stopOutputMetering(); onPlaybackFinished?() }
     }
 
+    /// Stop the reply being played (and any queued clips) but keep the audio
+    /// session active, so a live mic on the same session keeps streaming.
+    /// (AMC uses this between parts; `stop()` would silence the mic too.)
+    func stopPlayback() {
+        stopOutputMetering()
+        playQueue.removeAll(); queueActive = false; queueEnded = false
+        player?.stop(); player = nil
+    }
+
     /// Stop any recording and playback and release the audio session.
     func stop() {
         stopVAD()

@@ -237,6 +237,9 @@ final class StoreManager: ObservableObject {
     private func apply(_ info: CustomerInfo) {
         let ent = info.entitlements[RevenueCatConfig.entitlementID]
         isPro = ent?.isActive == true
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["CX_FORCE_FREE"] != nil { isPro = false }   // verify free-user screens
+        #endif
         proWillRenew = ent?.willRenew ?? false
         proExpiration = ent?.expirationDate
         proSince = ent?.originalPurchaseDate

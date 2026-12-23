@@ -107,9 +107,38 @@ final class CoachTour: ObservableObject {
     @Published private(set) var isActive = false
     @Published private(set) var index = 0
 
+    /// AMC exam mode shows its own, shorter tour (once per user).
+    var examMode = false
+    private var doneKey: String { examMode ? Self.examDoneKey : Self.doneKey }
+    private static let examDoneKey = "cx.coachTour.exam.doneUserIds.v1"
+
+    var steps: [CoachStep] { examMode ? examSteps : normalSteps }
+
+    /// Exam mode: Simulator, Me, then Home last (the tour always ends on Home).
+    let examSteps: [CoachStep] = [
+        .init(target: .simulatorTab, tab: 1,
+              title: "AMC stations",
+              body: "AMC exam mode is on. Every station here is AMC-style: 2 minutes' reading, then 8 minutes of timed tasks, marked like the real exam."),
+        .init(target: .simFeatured, tab: 1,
+              title: "Start a station",
+              body: "Read the stem, then take the history, ask the examiner for findings, explain results and counsel — the bell moves you on."),
+        .init(target: .simFirstBucket, tab: 1,
+              title: "Disciplines",
+              body: "Stations are grouped like the AMC: Medicine, Surgery, Women's health, Paediatrics and Mental health."),
+        .init(target: .meTab, tab: 4,
+              title: "Your AMC progress",
+              body: "Your pass rate, domain scores and the examiner's repeated feedback live here. Switch exam mode off any time in Me."),
+        .init(target: .homeTab, tab: 0,
+              title: "Home",
+              body: "A new AMC station waits for you here every time you open Curion."),
+        .init(target: .homePatient, tab: 0,
+              title: "Your station",
+              body: "Tap See My Patient to read the candidate information and start the station."),
+    ]
+
     /// The onboarding steps — Simulator, Practice, then Home last so the tour
     /// always ends on the first tab (Me is not toured). In exact order.
-    let steps: [CoachStep] = [
+    let normalSteps: [CoachStep] = [
         .init(target: .simulatorTab, tab: 1,
               title: "Simulator",
               body: "Welcome to Curion! Start your clinical learning journey here. Interact with AI-powered patients, take histories, investigate and manage clinical cases."),
@@ -154,11 +183,11 @@ final class CoachTour: ObservableObject {
 
     // --- persistence (versioned, per authenticated user) ---
     private func doneUserIds() -> Set<String> {
-        Set(UserDefaults.standard.stringArray(forKey: Self.doneKey) ?? [])
+        Set(UserDefaults.standard.stringArray(forKey: doneKey) ?? [])
     }
     private func markDone(_ userId: String) {
         var ids = doneUserIds(); ids.insert(userId)
-        UserDefaults.standard.set(Array(ids), forKey: Self.doneKey)
+        UserDefaults.standard.set(Array(ids), forKey: doneKey)
     }
 
     /// Start the tour for a signed-in user who hasn't completed this version.
@@ -583,17 +612,21 @@ struct CortexTabBar: View {
     @Binding var selection: Int
     /// Disabled while the tour drives navigation (the overlay also blocks taps).
     var enabled: Bool = true
+    /// AMC exam mode: Home · Simulator · Me (no Practice).
+    var examMode: Bool = false
     @Namespace private var pill
 
     /// `tag` is the tab index in MainTabView (fixed, so hiding a tab doesn't
     /// shift the others).
-    private let items: [(tag: Int, icon: String, label: String, target: CoachTarget)] = [
-        (0, "house.fill", "Home", .homeTab),
-        (1, "waveform", "Simulator", .simulatorTab),
-        (2, "stethoscope", "Practice", .practiceTab),
-        (3, "checklist", "MCQ", .mcqTab),
-        (4, "pawprint.fill", "Me", .meTab),
-    ].filter { $0.tag != 3 || FeatureFlags.mcqEnabled }
+    private var items: [(tag: Int, icon: String, label: String, target: CoachTarget)] {
+        [
+            (0, "house.fill", "Home", .homeTab),
+            (1, "waveform", "Simulator", .simulatorTab),
+            (2, "stethoscope", "Practice", .practiceTab),
+            (3, "checklist", "MCQ", .mcqTab),
+            (4, "pawprint.fill", "Me", .meTab),
+        ].filter { ($0.tag != 3 || FeatureFlags.mcqEnabled) && !(examMode && ($0.tag == 2 || $0.tag == 3)) }
+    }
 
     /// Floating ink capsule; the selected tab sits in a cream pill (icon + label)
     /// that slides between items.

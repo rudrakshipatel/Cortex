@@ -47,6 +47,12 @@ final class SimRealtimeSttEngine: NSObject, @unchecked Sendable {
     private var audioStarted = false                    // (audioQ only)
     private var loggedMic = false
     private var streamedFrames = 0                      // 16 kHz frames sent since the last take (credit metering)
+    // Early mic (opt-in, AMC only): the mic starts on the tap, before the socket is
+    // ready; what's said meanwhile is held here and sent the moment it opens.
+    private var earlyMic = false
+    private var sessionReady = true
+    private var pending: [Data] = []
+    private let maxPendingChunks = 400                  // ~25 s of audio
 
     /// Seconds of audio streamed to ElevenLabs since the last call (silence while
     /// muted included — the realtime session bills for it too). Resets the counter.
@@ -82,7 +88,10 @@ final class SimRealtimeSttEngine: NSObject, @unchecked Sendable {
 
     /// Connect with the single-use `token` and start streaming the mic. `silenceSecs`
     /// is the VAD silence that ends a turn (0.3–3.0).
-    func start(token: String, silenceSecs: Double = 0.5) {
+    /// `earlyMic`: start the mic now instead of after the socket opens, holding the
+    /// audio until it does (no wait after the tap). Off by default — the simulator
+    /// keeps its existing behaviour.
+    func start(token: String, silenceSecs: Double = 0.5, earlyMic: Bool = false) {
         var comps = URLComponents(string: wsBase)
         comps?.queryItems = [
             .init(name: "model_id", value: model),
@@ -94,17 +103,30 @@ final class SimRealtimeSttEngine: NSObject, @unchecked Sendable {
         ]
         guard let url = comps?.url else { setState(.failed("Live transcription URL was invalid.")); return }
         teardown()
-        lock.lock(); running = true; muted = false; lock.unlock()
+        lock.lock(); running = true; muted = false
+        self.earlyMic = earlyMic; sessionReady = !earlyMic; pending.removeAll()
+        lock.unlock()
         setState(.connecting)
         let task = urlSession.webSocketTask(with: url)
         ws = task
         task.resume()
         receiveLoop()
-        print("🎙️[stt] connecting \(model)")
+        if earlyMic { startAudio() }
+        print("🎙️[stt] connecting \(model)\(earlyMic ? " (mic already on)" : "")")
+    }
+
+    /// The socket is open: send what was said while it connected, in order.
+    private func flushPending() {
+        lock.lock(); defer { lock.unlock() }
+        guard !sessionReady else { return }
+        sessionReady = true
+        if !pending.isEmpty { print("🎙️[stt] sending \(pending.count) held chunks") }
+        for d in pending { sendChunk(d) }
+        pending.removeAll()
     }
 
     func stop() {
-        lock.lock(); running = false; lock.unlock()
+        lock.lock(); running = false; pending.removeAll(); lock.unlock()
         teardown()
         audioQ.async { try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation]) }
         setState(.ended)
@@ -121,6 +143,17 @@ final class SimRealtimeSttEngine: NSObject, @unchecked Sendable {
         if engine.isRunning { engine.stop() }
         audioStarted = false
         loggedMic = false
+    }
+
+    /// If the session is live but the mic has stopped feeding it (e.g. the audio
+    /// session was deactivated underneath it), restart the mic. Safe to call any time.
+    func ensureMicRunning() {
+        audioQ.async { [weak self] in
+            guard let self, self.isRunning, self.audioStarted, !self.engine.isRunning else { return }
+            print("🎙️[stt] mic had stopped — restarting")
+            self.teardownAudio()
+            self.startAudioOnQ()
+        }
     }
 
     // ---- WebSocket I/O ------------------------------------------------------
@@ -151,6 +184,7 @@ final class SimRealtimeSttEngine: NSObject, @unchecked Sendable {
         switch obj["message_type"] as? String {
         case "session_started":
             print("🎙️[stt] session_started → starting mic")
+            flushPending()
             startAudio()
             setState(.listening)
         case "partial_transcript":
@@ -196,7 +230,11 @@ final class SimRealtimeSttEngine: NSObject, @unchecked Sendable {
             self?.sendMic(buf)
         }
         engine.prepare()
-        do { try engine.start() }
+        do {
+            try engine.start()
+            lock.lock(); let early = earlyMic && !sessionReady; lock.unlock()
+            if early { setState(.listening) }
+        }
         catch { setState(.failed("Audio engine couldn't start: \(error.localizedDescription)")) }
         print("🎙️[stt] mic @\(hw.sampleRate)Hz ch=\(hw.channelCount)")
     }
@@ -233,6 +271,17 @@ final class SimRealtimeSttEngine: NSObject, @unchecked Sendable {
         // this keeps the ElevenLabs socket alive (it closes on prolonged no-audio) yet
         // never transcribes the patient's own voice echoing from the speaker.
         let data = isMuted ? Data(count: count) : Data(bytes: ch[0], count: count)
+        lock.lock()
+        if !sessionReady {
+            // Early mic: the socket isn't open yet — hold this chunk.
+            if pending.count < maxPendingChunks { pending.append(data) }
+            lock.unlock(); return
+        }
+        lock.unlock()
+        sendChunk(data)
+    }
+
+    private func sendChunk(_ data: Data) {
         send(["message_type": "input_audio_chunk",
               "audio_base_64": data.base64EncodedString(),
               "commit": false,

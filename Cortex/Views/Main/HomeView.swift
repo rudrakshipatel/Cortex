@@ -676,7 +676,9 @@ struct MeView: View {
                         identityRow.padding(.top, 22)
                         levelCard.padding(.top, 28)
                         roadToNextLevel.padding(.top, 30)
-                        NavigationLink { InsightsView() } label: { InsightsButton() }
+                        NavigationLink {
+                            if app.amcExamActive { AMCInsightsView() } else { InsightsView() }
+                        } label: { InsightsButton() }
                             .buttonStyle(PressStyle())
                             .padding(.top, 50)   // room for Dr. Vix rising above the bar
                         settingsList.padding(.top, 30)
@@ -900,6 +902,7 @@ struct MeView: View {
                 }
             }.buttonStyle(PressStyle())
             rowBody("Dark mode") { ThemeToggle() }
+            if FeatureFlags.examModeEnabled { ExamModeRow() }
             ReminderRows()
             FeedbackModeRow()
             row("Terms of use") { openURL(CX.termsURL) }

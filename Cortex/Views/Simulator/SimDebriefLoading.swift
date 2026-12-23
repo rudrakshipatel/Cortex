@@ -23,14 +23,7 @@ import SwiftUI
 struct SimDebriefLoadingView: View {
     @ObservedObject var store: SimulatorStore
     var onClose: () -> Void
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    @State private var start = Date()
     @State private var map: EncounterMap
-    @State private var showEscape = false
-
-    /// Seconds the lens spends on each domain.
-    fileprivate static let dwell: Double = 3.4
 
     init(store: SimulatorStore, onClose: @escaping () -> Void) {
         self.store = store
@@ -39,8 +32,29 @@ struct SimDebriefLoadingView: View {
     }
 
     var body: some View {
+        EncounterConstellationView(map: map, kicker: "DR. VIX IS REVIEWING YOUR CASE",
+                                   footnote: "Usually ready in a few seconds", onClose: onClose)
+    }
+}
+
+/// The constellation itself, for any encounter map (the Simulator's five clinical
+/// domains, or an AMC station's own parts). `onClose` nil = no escape link.
+struct EncounterConstellationView: View {
+    let map: EncounterMap
+    var kicker: String
+    var footnote: String
+    var onClose: (() -> Void)? = nil
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    @State private var start = Date()
+    @State private var showEscape = false
+
+    /// Seconds the lens spends on each domain.
+    fileprivate static let dwell: Double = 3.4
+
+    var body: some View {
         VStack(spacing: 18) {
-            Text("DR. VIX IS REVIEWING YOUR CASE").cxKicker(Sim.dim, size: 11)
+            Text(kicker).cxKicker(Sim.dim, size: 11)
                 .padding(.top, 6)
 
             // The constellation redraws per frame; Dr. Vix (a Rive view) sits OUTSIDE
@@ -65,9 +79,9 @@ struct SimDebriefLoadingView: View {
                         alpha: clock.captionAlpha)
             }
 
-            Text("Usually ready in a few seconds")
+            Text(footnote)
                 .font(Sim.mono(11, .medium)).foregroundStyle(Sim.faint)
-            if showEscape {
+            if showEscape, let onClose {
                 Button(action: onClose) {
                     Text("Taking longer than usual — tap to close")
                         .font(Sim.mono(11, .semibold)).foregroundStyle(Sim.dim).underline()
@@ -79,12 +93,13 @@ struct SimDebriefLoadingView: View {
         .frame(maxWidth: .infinity)
         .onAppear {
             // A gentle escape appears only after a long wait (never traps the user).
+            guard onClose != nil else { return }
             DispatchQueue.main.asyncAfter(deadline: .now() + 22) {
                 withAnimation(.easeInOut(duration: 0.4)) { showEscape = true }
             }
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("Dr. Vix is reviewing your case. Your debrief will appear here.")
+        .accessibilityLabel(kicker.capitalized + ". Your result will appear here.")
     }
 
     // MARK: Timeline
@@ -426,7 +441,7 @@ struct EncounterMap {
             mgmt.append(EncounterItem(text: clip("Transfer — \(dest)"), flag: .normal))
         }
 
-        let specs: [(String, String, Color, Color, [EncounterItem], String, String)] = [
+        let specs: [Spec] = [
             ("History", "History", CX.blue, CXTone.blue.deep, history,
              history.isEmpty ? "No questions recorded" : plural(history.count, "question asked", "questions asked"),
              "No history was taken in this encounter."),
@@ -445,12 +460,20 @@ struct EncounterMap {
              "No treatment, referral or transfer was recorded."),
         ]
 
+        self.init(specs: specs)
+    }
+
+    /// (title, canvas label, colour, text colour, items, summary, empty note) per domain.
+    typealias Spec = (String, String, Color, Color, [EncounterItem], String, String)
+
+    init(specs: [Spec]) {
+        let n = max(specs.count, 1)
         var rng = SeededRandom(seed: 41)
         domains = specs.enumerated().map { d, spec in
             // A small golden-angle cluster around the hub, one star per item (max 9),
             // biased outward so stars never crowd Dr. Vix.
             let count = min(spec.4.count, 9)
-            let outward = -Double.pi / 2 + Double(d) * 2 * .pi / 5
+            let outward = -Double.pi / 2 + Double(d) * 2 * .pi / Double(n)
             let offsets: [CGPoint] = (0..<count).map { i in
                 let a = outward + Double(i) * 2.39996 + Double(rng.next()) * 0.4
                 let r = 0.04 + 0.045 * sqrt(Double(i + 1) / 9.0)

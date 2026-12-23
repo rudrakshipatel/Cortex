@@ -165,6 +165,12 @@ final class AppState: ObservableObject {
     @Published private(set) var competencies: CompetencyTotals {
         didSet { if let d = try? JSONEncoder().encode(competencies) { defaults.set(d, forKey: K.competencies) } }
     }
+    /// AMC exam mode (on/off, which exam, exam month) — synced with the account.
+    /// Off = the normal app. Its progress lives server-side (amc_attempts), apart
+    /// from normal-mode progress.
+    @Published var examMode: ExamModeState {
+        didSet { if let d = try? JSONEncoder().encode(examMode) { defaults.set(d, forKey: K.examMode) } }
+    }
     /// MCQ progress: mastered questions + the review schedule for wrong answers.
     @Published private(set) var mcqProgress: MCQProgress {
         didSet { if let d = try? JSONEncoder().encode(mcqProgress) { defaults.set(d, forKey: K.mcq) } }
@@ -222,6 +228,7 @@ final class AppState: ObservableObject {
         static let scoreHistory = "cx.scoreHistory"
         static let competencies = "cx.competencies"
         static let mcq = "cx.mcqProgress"
+        static let examMode = "cx.examMode"
         static let weeklyXP = "cx.weeklyXP", leagueCases = "cx.leagueCasesThisWeek", leagueWeek = "cx.leagueWeek"
         static let simWeekCount = "cx.simCasesThisWeek", simWeek = "cx.simWeek"
         static let inProgressSim = "cx.inProgressSimCase"
@@ -289,6 +296,7 @@ final class AppState: ObservableObject {
         averageHistoryCount = d.object(forKey: K.avgCount) as? Int ?? 0
         scoreHistory = d.data(forKey: K.scoreHistory).flatMap { try? JSONDecoder().decode([ScorePoint].self, from: $0) } ?? []
         mcqProgress = d.data(forKey: K.mcq).flatMap { try? JSONDecoder().decode(MCQProgress.self, from: $0) } ?? MCQProgress()
+        examMode = d.data(forKey: K.examMode).flatMap { try? JSONDecoder().decode(ExamModeState.self, from: $0) } ?? ExamModeState()
         competencies = d.data(forKey: K.competencies).flatMap { try? JSONDecoder().decode(CompetencyTotals.self, from: $0) } ?? CompetencyTotals()
         weeklyXP = d.object(forKey: K.weeklyXP) as? Int ?? 0
         leagueCasesThisWeek = d.object(forKey: K.leagueCases) as? Int ?? 0
@@ -359,6 +367,8 @@ final class AppState: ObservableObject {
         var scoreHistory: [ScorePoint]? = nil
         // Insights chart totals. OPTIONAL so older cloud profiles still decode.
         var competencies: CompetencyTotals? = nil
+        // AMC exam mode setting. OPTIONAL so older cloud profiles still decode.
+        var examMode: ExamModeState? = nil
     }
 
     /// Simulator progress that travels with the account (not the device).
@@ -408,7 +418,7 @@ final class AppState: ObservableObject {
                 solvedSimCaseIDs: Array(solvedSimCaseIDs),
                 inProgressSim: inProgressSim),
             avgHistory: averageHistory, avgCount: averageHistoryCount, mcq: mcqProgress,
-            scoreHistory: scoreHistory, competencies: competencies)
+            scoreHistory: scoreHistory, competencies: competencies, examMode: examMode)
     }
 
     func applyProfile(_ p: ProfileState) {
@@ -439,6 +449,12 @@ final class AppState: ObservableObject {
         mcqProgress = p.mcq ?? MCQProgress()
         scoreHistory = p.scoreHistory ?? []
         competencies = p.competencies ?? CompetencyTotals()
+        #if DEBUG
+        let keepLocalExam = ProcessInfo.processInfo.environment["CX_AMC_DEMO"] != nil
+        #else
+        let keepLocalExam = false
+        #endif
+        if !keepLocalExam { examMode = p.examMode ?? ExamModeState() }
         syncAverageHistory()
         refreshForNewDay()
     }
@@ -923,7 +939,7 @@ final class AppState: ObservableObject {
         "solvedCaseIDs", "caseTrophies", "specialtySolved", "casesSolved", "casesFinished", "weeklyXP",
         "leagueCasesThisWeek", "lastLeagueWeek", "gold", "silver", "bronze", "topThreeFinishes",
         "leagueTier", "lastLeagueResultWeek", "sim", "avgHistory", "avgCount", "mcq", "scoreHistory",
-        "competencies"]
+        "competencies", "examMode"]
     private static let simKeys: Set<String> = [
         "freeSimCaseUsed", "simCasesThisWeek", "lastSimWeek", "solvedSimCaseIDs", "inProgressSim"]
     /// Set-valued lists: kept in the server's order, new members appended sorted,
@@ -954,6 +970,10 @@ final class AppState: ObservableObject {
         }
         out[ProfileMerge.awardsKey] = awards
         out[ProfileMerge.syncKey] = syncMeta
+        #if DEBUG
+        // Local AMC preview (CX_AMC_DEMO): exam-mode changes stay on this device.
+        if ProcessInfo.processInfo.environment["CX_AMC_DEMO"] != nil { out["examMode"] = base?["examMode"] ?? NSNull() }
+        #endif
         return out
     }
 

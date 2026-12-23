@@ -13,6 +13,9 @@ struct HomeDashboardView: View {
     var onSeePatient: (SimCase) -> Void
     /// The guided tour — scrolls its Home targets into view. Optional for previews.
     var coach: CoachTour? = nil
+    /// AMC exam mode: Home features a random AMC station instead.
+    var amc: AMCStore? = nil
+    var onSeeStation: (AMCStation) -> Void = { _ in }
 
     @State private var patient: SimCase?
     @State private var showPro = false
@@ -26,12 +29,21 @@ struct HomeDashboardView: View {
                 ScrollView(showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 20) {
                         greetingRow
-                        patientCard
-                            .cxEntrance(delay: 0.08)
-                        makeCasesCard
-                            .cxEntrance(delay: 0.18)
-                            .coachTarget(.homeMakeCases)
-                            .coachScrollID(.homeMakeCases)
+                        Group {
+                            if app.amcExamActive, let amc {
+                                AMCHomePatientCard(amc: amc, onSeePatient: onSeeStation)
+                            } else {
+                                patientCard
+                            }
+                        }
+                        .cxEntrance(delay: 0.08)
+                        // Clinical simulation only — never in AMC exam mode.
+                        if !app.amcExamActive {
+                            makeCasesCard
+                                .cxEntrance(delay: 0.18)
+                                .coachTarget(.homeMakeCases)
+                                .coachScrollID(.homeMakeCases)
+                        }
                     }
                     .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 28)
                     .frame(maxWidth: 720)
@@ -99,7 +111,8 @@ struct HomeDashboardView: View {
                         .foregroundStyle(CX.ink)
                         .lineLimit(2).minimumScaleFactor(0.7)
                         .fixedSize(horizontal: false, vertical: true)
-                    Text("Your patient is waiting. One case at a time.")
+                    Text(app.amcExamActive ? "Your AMC station is waiting. One station at a time."
+                                           : "Your patient is waiting. One case at a time.")
                         .font(CX.body(15)).foregroundStyle(CX.muted)
                         .fixedSize(horizontal: false, vertical: true)
                 }

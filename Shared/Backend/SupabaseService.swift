@@ -1002,6 +1002,17 @@ final class SupabaseService: ObservableObject {
         return clean.count
     }
 
+    /// Rows already saved under these slugs, keyed by slug (admin read).
+    func existingRows(table: String, select: String, slugs: [String]) async throws -> [String: [String: Any]] {
+        let list = slugs.map { $0.trimmed }.filter { !$0.isEmpty }
+        guard !list.isEmpty else { return [:] }
+        let quoted = list.map { "\"" + $0.replacingOccurrences(of: "\"", with: "") + "\"" }.joined(separator: ",")
+        let filter = "(\(quoted))".addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
+        let (data, _) = try await send(method: "GET", path: "rest/v1/\(table)?select=\(select)&slug=in.\(filter)", admin: true)
+        let rows = (try? JSONSerialization.jsonObject(with: data) as? [[String: Any]]) ?? []
+        return Dictionary(rows.compactMap { r in (r["slug"] as? String).map { ($0, r) } }, uniquingKeysWith: { a, _ in a })
+    }
+
     /// True when the case title contains a significant word from the diagnosis, so
     /// it would reveal the answer on the player's case card. Diagnosis words of 5+
     /// letters (minus generic qualifiers like "acute"/"left") are matched against
@@ -1367,11 +1378,79 @@ final class SupabaseService: ObservableObject {
         }
     }
 
+    /// AMC exam mode: stream one station turn from the `amc-station` Edge Function
+    /// (same NDJSON frames and timeouts as `simVoiceStream`). Kept separate so the
+    /// simulator's own voice path is untouched.
+    func amcTurnStream(body: [String: Any], onFrame: @escaping ([String: Any]) -> Void) async throws {
+        guard isConfigured, isSignedIn,
+              let url = URL(string: "\(SupabaseConfig.url)/functions/v1/amc-station") else {
+            throw SBError.notConfigured
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = SimTimeouts.voiceIdle
+        req.setValue(SupabaseConfig.anonKey, forHTTPHeaderField: "apikey")
+        req.setValue("Bearer \(userToken ?? SupabaseConfig.anonKey)", forHTTPHeaderField: "Authorization")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue(Self.clientVersion, forHTTPHeaderField: "X-Client-Version")
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let request = req
+        let flags = StreamFlags()
+        let work = Task { @MainActor () throws -> Void in
+            let (bytes, resp) = try await Self.http.bytes(for: request)
+            let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            guard (200...299).contains(status) else {
+                var errBody = Data()
+                for try await b in bytes {
+                    flags.gotFirstByte = true
+                    errBody.append(b)
+                    if errBody.count > 64_000 { break }
+                }
+                let text = String(data: errBody, encoding: .utf8) ?? ""
+                if status == 402 || text.contains("insufficient_credits") {
+                    self.noteInsufficientCredits()
+                    throw SBError.http(402, text.isEmpty ? "insufficient_credits" : text)
+                }
+                throw SBError.http(status, text.isEmpty ? "station turn failed" : text)
+            }
+            var line = Data()
+            func emit(_ raw: Data) {
+                guard let t = String(data: raw, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                      !t.isEmpty, let d = t.data(using: .utf8),
+                      let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return }
+                onFrame(obj)
+            }
+            for try await b in bytes {
+                flags.gotFirstByte = true
+                if b == 0x0A { emit(line); line.removeAll(keepingCapacity: true) } else { line.append(b) }
+            }
+            if !line.isEmpty { emit(line) }
+        }
+        let watchdog = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: UInt64(SimTimeouts.voiceFirstByte * 1_000_000_000))
+            if !Task.isCancelled, !flags.gotFirstByte { flags.firstByteTimedOut = true; work.cancel() }
+        }
+        defer { watchdog.cancel() }
+        do {
+            try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
+        } catch {
+            if flags.firstByteTimedOut { throw URLError(.timedOut) }
+            throw error
+        }
+    }
+
+    /// AMC exam mode: a player RPC returning raw data, with the same error mapping
+    /// as the simulator ("insufficient_credits", pro_required / free_case_used → Pro).
+    func amcRPC(_ name: String, _ args: [String: Any]) async -> (data: Data?, proRequired: Bool, error: String?) {
+        let r = await simRPCRaw(name, args)
+        return (r.data, r.proRequired, r.error)
+    }
+
     /// Mutable flags shared by the voice stream and its first-byte watchdog.
     private final class StreamFlags { var gotFirstByte = false; var firstByteTimedOut = false }
 
     /// POST an Edge Function (JWT-authenticated); returns the decoded JSON object.
-    private func simFunction(_ name: String, _ args: [String: Any],
+    func simFunction(_ name: String, _ args: [String: Any],
                              timeout: TimeInterval = SimTimeouts.turn) async -> (obj: [String: Any]?, error: String?) {
         guard isConfigured, isSignedIn else { return (nil, "Please sign in.") }
         let body = (try? JSONSerialization.data(withJSONObject: args)) ?? Data("{}".utf8)

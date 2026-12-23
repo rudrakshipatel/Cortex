@@ -45,6 +45,12 @@ struct AdminDashboard: View {
                 }
 
                 Section {
+                    createLink("AMC Stations", "timer", CX.tomato) { AMCStationsView() }
+                } footer: {
+                    Text("AMC exam-mode stations: build the 8-minute task bar, add notes and AU guidelines, generate, review, then publish. Separate from Simulator cases.")
+                }
+
+                Section {
                     createLink("ASO Intelligence", "chart.line.uptrend.xyaxis", CX.purple) { ASODashboardView() }
                 } footer: {
                     Text("Track Curion's position in App Store search results by keyword and country, with history and competitors.")

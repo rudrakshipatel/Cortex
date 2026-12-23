@@ -64,3 +64,13 @@ export async function hasRecentEncounter(service: SupabaseClient, userId: string
   if (error) { console.error("hasRecentEncounter", error.message); return true; }
   return (count ?? 0) > 0;
 }
+
+/** True when the user started an AMC exam-mode station attempt in the last 24 hours. */
+export async function hasRecentAmcAttempt(service: SupabaseClient, userId: string): Promise<boolean> {
+  const since = new Date(Date.now() - 24 * 3600_000).toISOString();
+  const { count, error } = await service.from("amc_attempts")
+    .select("id", { count: "exact", head: true })
+    .eq("user_id", userId).gte("started_at", since);
+  if (error) { console.error("hasRecentAmcAttempt", error.message); return true; }
+  return (count ?? 0) > 0;
+}

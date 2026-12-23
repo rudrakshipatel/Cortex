@@ -16,7 +16,7 @@ struct OnboardingFlow: View {
     @State private var showSignIn = false
 
     enum Step: String, CaseIterable {
-        case hook, welcome, country, stage, level, goal, exam, start, payoff, why, specialties, daily, reminder, plan, save, pro
+        case hook, welcome, country, stage, level, goal, exam, amcMode, start, payoff, why, specialties, daily, reminder, plan, save, pro
         var name: String { rawValue.capitalized }
     }
 
@@ -66,6 +66,8 @@ struct OnboardingFlow: View {
             AppBackground { OnbGoalScreen(a: answers, onBack: back, onNext: next) }
         case .exam:
             AppBackground { OnbExamScreen(a: answers, onBack: back, onNext: next) }
+        case .amcMode:
+            AppBackground { OnbAMCModeScreen(onBack: back, onNext: next) }
         case .start:
             AppBackground { OnbStartScreen(a: answers, onBack: back, onNext: next) }
         case .payoff:
@@ -94,6 +96,7 @@ struct OnboardingFlow: View {
     private func applies(_ s: Step) -> Bool {
         switch s {
         case .exam:  return answers.goal?.isExam ?? false
+        case .amcMode: return activatesAMC
         case .start: return answers.goal == .rotations
         case .save: return !sb.isSignedIn
         case .pro:  return sb.isSignedIn && !storeManager.isPro
@@ -117,6 +120,12 @@ struct OnboardingFlow: View {
         if let i = all.firstIndex(of: step), i > 0, let p = all[..<i].last(where: applies) { step = p }
     }
 
+    /// Licensing-exam goal + "AMC Clinical" switches on AMC exam mode. University
+    /// clinical exams (goal OSCEs & finals, "Uni OSCE") never do.
+    private var activatesAMC: Bool {
+        FeatureFlags.examModeEnabled && answers.goal == .exam && answers.examName == ExamModeState.amc
+    }
+
     /// Save the answers into the profile (synced once an account binds).
     private func commit() {
         if let c = answers.country { app.country = c }
@@ -136,6 +145,11 @@ struct OnboardingFlow: View {
             d.set(exam, forKey: "cx.examName")
             d.set(answers.examDate == nil ? nil : answers.examMonth.map { String(format: "%04d-%02d", answers.examYear, $0) },
                   forKey: "cx.examMonth")
+        }
+        if activatesAMC {
+            let month = answers.examDate == nil ? nil : answers.examMonth.map { String(format: "%04d-%02d", answers.examYear, $0) }
+            let next = ExamModeState(on: true, exam: ExamModeState.amc, month: month)
+            if app.examMode != next { app.examMode = next; Task { await app.pushProfileNow() } }
         }
     }
 

@@ -240,6 +240,14 @@ struct DebugRouter: View {
         case "reminder":      OnboardingFlow(startAt: .reminder)
         case "intro":         OnboardingFlow(startAt: .hook)
         case "paywall":       CurionPaywall(onClose: {})
+        case "amc_onb":       OnboardingFlow(startAt: .amcMode)
+        case "amc_reading":   AMCStationView(session: AMCDemo.session(phase: .reading), onClose: {})
+        case "amc_task":      AMCStationView(session: AMCDemo.session(phase: .task), onClose: {})
+        case "amc_result":    AMCResultView(result: AMCDemo.result, onDone: {})
+        case "amc_marking":   AMCMarkingView(station: AMCDemo.markingStation, lines: AMCDemo.markingLines).background(CX.bgTop.ignoresSafeArea())
+        case "amc_settings":  ExamModeSheet()
+        case "amc_detail":    NavigationStack { AMCStationDetail(station: AMCDemo.station, amc: AMCStore()) }
+        case "amc_insights":  NavigationStack { AMCInsightsView() }
         case "case_info":     CaseFlow(clinicalCase: Seed.rlsCase)
         case "case_tests":    CaseFlow(clinicalCase: Seed.rlsCase, initialStep: .tests)
         case "case_results":  CaseFlow(clinicalCase: Seed.rlsCase, initialStep: .results)
