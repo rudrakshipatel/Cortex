@@ -12,6 +12,11 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     }
 
     func application(_ application: UIApplication,
+                     supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
+        AppOrientation.allowed
+    }
+
+    func application(_ application: UIApplication,
                      didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
         let token = deviceToken.map { String(format: "%02x", $0) }.joined()
         Task { await SupabaseService.shared.registerDevice(token: token) }
@@ -34,6 +39,22 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication,
                      didFailToRegisterForRemoteNotificationsWithError error: Error) {
         // No remote push available (e.g. no entitlement / simulator without push). Safe to ignore.
+    }
+}
+
+/// iPhone stays upright, iPad turns freely (as in the project settings). Only a
+/// full-screen video may turn an iPhone sideways.
+@MainActor
+enum AppOrientation {
+    private static var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
+    private(set) static var allowed: UIInterfaceOrientationMask = isPad ? .all : .portrait
+
+    static func sideways(_ on: Bool, in scene: UIWindowScene?) {
+        guard !isPad, (allowed != .portrait) != on else { return }
+        allowed = on ? .allButUpsideDown : .portrait
+        guard let scene else { return }
+        scene.windows.forEach { $0.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations() }
+        scene.requestGeometryUpdate(.iOS(interfaceOrientations: on ? .landscapeRight : .portrait)) { _ in }
     }
 }
 

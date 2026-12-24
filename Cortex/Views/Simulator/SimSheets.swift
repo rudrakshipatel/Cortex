@@ -486,6 +486,11 @@ struct SimDebriefView: View {
                         if !d.idealManagement.isEmpty {
                             section("How To Ideally Manage This Patient") { dashList(d.idealManagement, CXTone.olive.deep) }
                         }
+                        if let video = store.lecture {
+                            section("Case Lecture") {
+                                SimLectureVideo(video: video) { Task { await store.loadLecture() } }
+                            }
+                        }
                         guidelinesCard(d)
                     }
                     .transition(.opacity)
@@ -511,6 +516,7 @@ struct SimDebriefView: View {
         // Smoothly cross-fade between loading → ready / error.
         .animation(.easeInOut(duration: 0.45), value: store.debrief != nil)
         .animation(.easeInOut(duration: 0.35), value: store.debriefText != nil)
+        .animation(.easeInOut(duration: 0.35), value: store.lecture != nil)
         .onChange(of: store.debrief?.overall) { _, _ in recordResult() }
         .onAppear { recordResult() }
     }

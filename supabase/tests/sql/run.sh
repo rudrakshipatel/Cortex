@@ -39,3 +39,6 @@ echo "== profile history + recovery (migration 8)"
 "${PSQL[@]}" -f "$HERE/history_recovery_test.sql" 2>&1 | grep -E "pass:|FAIL|ERROR|DONE"
 echo "== concurrency (parallel sessions)"
 "$HERE/concurrency_test.sh" "${PSQL[@]}"
+echo "== case lecture videos (applied twice)"
+for i in 1 2; do "${PSQL[@]}" -1 -f "$MIG/20261224000200_case_videos.sql" >/dev/null 2>&1; done
+"${PSQL[@]}" -f "$HERE/case_videos_test.sql" 2>&1 | grep -E "pass:|FAIL|ERROR|PASSED"

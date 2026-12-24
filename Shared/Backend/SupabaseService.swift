@@ -1442,7 +1442,7 @@ final class SupabaseService: ObservableObject {
     private final class StreamFlags { var gotFirstByte = false; var firstByteTimedOut = false }
 
     /// POST an Edge Function (JWT-authenticated); returns the decoded JSON object.
-    private func simFunction(_ name: String, _ args: [String: Any],
+    func simFunction(_ name: String, _ args: [String: Any],
                              timeout: TimeInterval = SimTimeouts.turn) async -> (obj: [String: Any]?, error: String?) {
         guard isConfigured, isSignedIn else { return (nil, "Please sign in.") }
         let body = (try? JSONSerialization.data(withJSONObject: args)) ?? Data("{}".utf8)
@@ -1606,7 +1606,7 @@ final class SupabaseService: ObservableObject {
 
     // MARK: - HTTP core
     @discardableResult
-    private func send(method: String, path: String, body: Data? = nil,
+    func send(method: String, path: String, body: Data? = nil,
                       admin: Bool = false, player: Bool = false,
                       extraHeaders: [String: String] = [:],
                       retrying: Bool = false,

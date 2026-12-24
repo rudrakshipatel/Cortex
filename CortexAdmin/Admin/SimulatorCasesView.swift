@@ -28,6 +28,7 @@ enum SimAdminSpecialty {
 struct SimulatorCasesView: View {
     @EnvironmentObject var sb: SupabaseService
     @ObservedObject private var pictures = SimPictureMaker.shared
+    @ObservedObject private var videos = SimVideoUploader.shared
     @State private var rows: [SupabaseService.AdminSimCaseRow] = []
     @State private var loading = false
     @State private var error: String?
@@ -75,7 +76,7 @@ struct SimulatorCasesView: View {
                 Text("Opens the JSON editor pre-filled with a complete example. The AI patient only speaks facts from the case — ground truth stays on the server.")
             }
 
-            Section("Simulator cases · \(rows.count)") {
+            Section {
                 if rows.isEmpty && !loading {
                     Text("No simulator cases yet.").font(.subheadline).foregroundStyle(.secondary)
                 }
@@ -87,6 +88,12 @@ struct SimulatorCasesView: View {
                     }
                 }
                 .onDelete(perform: delete)
+            } header: {
+                Text("Simulator cases · \(rows.count)")
+            } footer: {
+                if let have = videos.cases, !rows.isEmpty {
+                    Text("Green dot: lecture video uploaded (\(rows.filter { have[$0.id] != nil }.count) of \(rows.count)). Red dot: no video yet. Open a case to add one.")
+                }
             }
         }
         .navigationTitle("Simulator Cases")
@@ -104,6 +111,10 @@ struct SimulatorCasesView: View {
 
     private func rowLabel(_ row: SupabaseService.AdminSimCaseRow) -> some View {
         HStack(spacing: 12) {
+            if let have = videos.cases {
+                Circle().fill(have[row.id] != nil ? Color.green : Color.red).frame(width: 10, height: 10)
+                    .accessibilityLabel(have[row.id] != nil ? "Lecture video uploaded" : "No lecture video")
+            }
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
                     Text(row.title).font(.subheadline.weight(.semibold))
@@ -122,6 +133,11 @@ struct SimulatorCasesView: View {
                     Label("Making \(making) picture\(making == 1 ? "" : "s")…", systemImage: "photo").font(.caption).foregroundStyle(CX.teal)
                 } else if failed > 0 {
                     Label("\(failed) picture\(failed == 1 ? "" : "s") failed", systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.red)
+                }
+                switch videos.jobs[row.id] {
+                case .failed: Label("Video upload failed", systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.red)
+                case .some(let job): Label(job.text, systemImage: "video").font(.caption).foregroundStyle(CX.teal)
+                case nil: EmptyView()
                 }
             }
             Spacer()
@@ -155,6 +171,7 @@ struct SimulatorCasesView: View {
             rows = try await sb.fetchSimulatorCasesAdmin()
             pictures.start(rows)
             error = nil
+            await videos.refresh()
         } catch {
             self.error = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         }
@@ -176,7 +193,10 @@ struct SimulatorCasesView: View {
     private func delete(at offsets: IndexSet) {
         let targets = offsets.map { rows[$0] }
         rows.remove(atOffsets: offsets)
-        Task { for t in targets { try? await sb.deleteSimulatorCase(id: t.id) }; await load() }
+        Task { for t in targets {
+            if videos.cases?[t.id] != nil { try? await sb.removeCaseVideo(caseId: t.id) }   // the stored file goes too
+            try? await sb.deleteSimulatorCase(id: t.id)
+        }; await load() }
     }
 }
 
@@ -263,6 +283,8 @@ private struct SimCaseEditor: View {
             SimMonitorECGSection(text: $text)
 
             if let caseId, sb.isAdminSignedIn { SimPicturesSection(caseId: caseId) }
+
+            if sb.isAdminSignedIn { SimVideoSection(caseId: caseId) }
 
             Section {
                 TextField("https://…", text: $guidelineLink)

@@ -212,6 +212,10 @@ struct SimEncounterView: View {
     private var compactPatientStrip: some View {
         HStack(spacing: 10) {
             SimAvatarWebView(htmlName: store.activeCase?.avatarName ?? "patient-1", speaking: patientSpeaking)
+                // The page keeps a fixed margin around the face, which leaves almost
+                // nothing at 40 pt: draw it at its normal size and scale that down.
+                .frame(width: 230, height: 230 * 1166.0 / 1349.0)
+                .scaleEffect(40.0 / 230.0)
                 .frame(width: 40, height: 40 * 1166.0 / 1349.0)
                 .allowsHitTesting(false)
             Text(patientName).font(Sim.title(15, .bold)).foregroundStyle(Sim.text).lineLimit(1)

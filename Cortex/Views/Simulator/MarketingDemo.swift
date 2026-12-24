@@ -92,6 +92,7 @@ enum MarketingDemo {
                     "patient": ["name": "Sarah Jenkins", "age": 62, "sex": "female"],
                     "chief_complaint": "My chest suddenly felt like it was fluttering out of control, and I got dizzy, sweaty and short of breath.",
                     "specialty": "Cardiology",
+                    "guidelines": ["https://www.ahajournals.org/doi/10.1161/CIR.0000000000001193"],
                 ],
                 title: "A Sudden Fluttering Heart", difficulty: "Resident", estMinutes: 15,
                 slug: "MED_SIM_CV_003_AFIB_RVR")
@@ -121,6 +122,8 @@ enum MarketingDemo {
             s.phase = .debrief
             s.debrief = debrief
             s.score = score
+            // `CX_LECTURE=<url>`: the case's lecture video.
+            s.lecture = ProcessInfo.processInfo.environment["CX_LECTURE"].flatMap(URL.init(string:)).map { CaseVideo(url: $0, seconds: nil) }
         }
         return s
     }

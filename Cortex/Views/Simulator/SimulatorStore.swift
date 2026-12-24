@@ -95,6 +95,8 @@ final class SimulatorStore: ObservableObject {
     @Published var notice: String?
     /// True while the rest of a partial debrief is being fetched.
     @Published var debriefCompleting = false
+    /// The case's lecture video, shown in the debrief. nil = nothing about it is shown.
+    @Published var lecture: CaseVideo?
     /// The server said this case has ended (`encounter_completed`) → no more turns.
     private var encounterEnded = false
     /// A debrief request/poll is running (prevents double-triggering).
@@ -248,6 +250,21 @@ final class SimulatorStore: ObservableObject {
     private func resetRequestState() {
         notice = nil; debriefCompleting = false; encounterEnded = false; debriefInFlight = false
         lastDebriefStatus = nil; lastServerError = nil; completionReported = false
+        lecture = nil
+    }
+
+    /// Ask for this case's lecture video. A case without one, or a server that can't be
+    /// reached, leaves the debrief exactly as it is.
+    func loadLecture() async {
+        guard !demoMode, let enc = encounterId, let caseId = activeCase?.id else { return }
+        for wait in [0, 3, 10] {
+            if wait > 0 { try? await Task.sleep(nanoseconds: UInt64(wait) * 1_000_000_000) }
+            guard encounterId == enc else { return }
+            if case .success(let video) = await sb.caseLecture(caseId: caseId) {
+                if encounterId == enc { lecture = video }
+                return
+            }
+        }
     }
 
     // MARK: Encounter lifecycle
@@ -1170,6 +1187,7 @@ final class SimulatorStore: ObservableObject {
             simEvent("debrief_failed", ["reason": reason])
         case .report(let report, let partial):
             applyReport(report)
+            Task { await loadLecture() }
             reportCompleted(debriefStatus: partial ? "partial" : "complete")
             // The server saved the debrief PARTIAL (its clinical-reasoning step
             // timed out): show it now, and fetch the rest in the background.
