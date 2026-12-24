@@ -75,16 +75,22 @@ export interface JsonCall {
   models?: string[];
 }
 
-/** One JSON generation, trying each model in turn. Usage of every attempt that
- *  reported tokens is added to `spend` (a failed attempt we were billed for counts). */
+/** One JSON generation, trying each model in turn. `timeoutMs` covers ALL attempts, so
+ *  a step never outlives the 150 s limit on a call; the fallback model is only tried when
+ *  there is still time for an answer. Usage of every attempt that reported tokens is
+ *  added to `spend` (a failed attempt we were billed for counts). */
 export async function geminiJSON(key: string, call: JsonCall, spend: ExtraSpend[]):
     Promise<{ json: Record<string, unknown>; model: string }> {
   let lastErr: unknown = null;
+  const total = call.timeoutMs ?? 130_000;
+  const deadline = Date.now() + total;
   for (const model of call.models ?? models()) {
+    const left = deadline - Date.now();
+    if (lastErr && left < Math.min(20_000, total / 2)) break;
     try {
       const res = await fetch(`${GEMINI}/v1beta/models/${model}:generateContent?key=${key}`, {
         method: "POST",
-        signal: AbortSignal.timeout(call.timeoutMs ?? 150_000),
+        signal: AbortSignal.timeout(Math.max(1, left)),
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           systemInstruction: { parts: [{ text: call.system }] },

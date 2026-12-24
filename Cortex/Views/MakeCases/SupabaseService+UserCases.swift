@@ -54,7 +54,8 @@ extension SupabaseService {
         } catch let SBError.http(code, msg) {
             let o = msg.data(using: .utf8).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
             let err = o["error"] as? String ?? ""
-            let message = o["message"] as? String
+            // Only our own messages: Supabase's ("Requested function was not found") mean nothing to a player.
+            let message = err.isEmpty ? nil : o["message"] as? String
             if code == 402 || err == "insufficient_credits" { noteInsufficientCredits(); return .noCredits }
             if code == 403 || err == "pro_required" { return .proRequired }
             if code == 409 { return .busy(jobId: o["job_id"] as? String, message: message ?? "Dr. Vix is still writing your last case.") }

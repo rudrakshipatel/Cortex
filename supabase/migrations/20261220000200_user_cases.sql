@@ -17,7 +17,7 @@
 --     caller owns (published cases behave exactly as before)
 --   • new table, RPCs and a private storage bucket for uploaded PDFs
 --
--- STATUS: NOT APPLIED (awaiting approval).
+-- STATUS: APPLIED to production 2026-12-24 (owner approved).
 -- =============================================================================
 
 -- ---- Cases: owner + per-case timer -------------------------------------------

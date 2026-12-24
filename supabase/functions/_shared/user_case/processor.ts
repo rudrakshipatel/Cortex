@@ -11,6 +11,9 @@
 
 import type { EvidenceResult } from "./logic.ts";
 
+/** Below the 150 s limit on a call, so a slow answer is handled instead of killing the step. */
+const STEP_TIMEOUT_MS = 130_000;
+
 export class ProcessorError extends Error {
   constructor(public code: string, message: string) { super(message); }
 }
@@ -52,7 +55,7 @@ export async function retrieveEvidence(o: { storeName: string; topic: string; ha
     include_guidelines: true,          // the library's indexed guidelines
     guideline_documents: [],           // never web guidelines
     analyze: false,                    // the case writer reads the passages itself
-  }, 150_000) as EvidenceResult | null;
+  }, STEP_TIMEOUT_MS) as EvidenceResult | null;
   if (!body || !Array.isArray(body.passages) || !Array.isArray(body.domains)) {
     throw new ProcessorError("bad_response", "The library returned an unexpected answer.");
   }
@@ -87,7 +90,7 @@ export async function reviewCase(o: {
     topic: o.topic.slice(0, 200),
     target_audience: o.audience.slice(0, 40),
     evidence: { topic: o.evidence.topic, passages, missing_evidence: o.evidence.missing_evidence ?? [], conflicts: o.evidence.conflicts ?? [] },
-  }, 150_000) as ReviewResult | null;
+  }, STEP_TIMEOUT_MS) as ReviewResult | null;
   if (!body || typeof body.verdict !== "string") throw new ProcessorError("bad_response", "The safety check returned an unexpected answer.");
   return body;
 }

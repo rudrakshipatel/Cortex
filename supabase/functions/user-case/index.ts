@@ -70,6 +70,7 @@ interface Work {
   sourceNotes?: string;
   spend?: ExtraSpend[];
   charge?: boolean;
+  retried?: Step[];                // steps already given their one second try
 }
 interface Job {
   id: string; user_id: string; status: string; mode: "symptom" | "diagnosis"; topic: string; brief: string | null;
@@ -218,6 +219,10 @@ async function checkPdf(service: SupabaseClient, path: string): Promise<string |
 }
 
 // ---- 2. Steps --------------------------------------------------------------------
+const STAGE: Record<Step, string> = {
+  prepare: "searching", write: "writing", fix: "findings", review: "safety", repair: "safety",
+};
+
 async function runStep(jobId: string, step: Step): Promise<void> {
   const service = serviceClient();
   const { data: row } = await service.from("user_cases").select("*").eq("id", jobId).maybeSingle();
@@ -237,7 +242,12 @@ async function runStep(jobId: string, step: Step): Promise<void> {
     }
   } catch (e) {
     logEvent("error", "user_case_step_failed", { job_id: jobId, user_id: job.user_id, step, msg: errText(e).slice(0, 400) });
-    await fail(service, job, work, "generation_failed");
+    // A slow or busy AI service gets one second try, in a fresh call.
+    if (!work.retried?.includes(step)) {
+      work.retried = [...(work.retried ?? []), step];
+      try { return await next(service, job, work, step, STAGE[step]); } catch { /* give up below */ }
+    }
+    await fail(service, job, work, step === "prepare" && job.source === "library" ? "library_unavailable" : "generation_failed");
   }
 }
 
@@ -297,6 +307,8 @@ async function prepare(service: SupabaseClient, key: string, job: Job, work: Wor
       work.candidates = pickDifferential(options, (recent ?? []).map((r) => String(r.diagnosis))).slice(0, 3);
     }
     work.ci = 0;
+    // The library search can take over a minute: give it a call of its own.
+    if (!pdf && job.mode === "symptom") return await next(service, job, work, "prepare", "searching");
   }
   const candidate = work.candidates[work.ci ?? 0];
   if (pdf) {   // the PDF is the only source: the writer decides whether it covers the diagnosis
