@@ -97,7 +97,7 @@ enum MarketingDemo {
                     "guidelines": ["https://www.ahajournals.org/doi/10.1161/CIR.0000000000001193"],
                 ],
                 title: "A Sudden Fluttering Heart", difficulty: "Resident", estMinutes: 15,
-                slug: "MED_SIM_CV_003_AFIB_RVR")
+                slug: "MED_SIM_CV_003_AFIB_RVR", isFree: true)
     }
 
     /// A store in the given demo stage. `lines` = how many transcript lines to show.

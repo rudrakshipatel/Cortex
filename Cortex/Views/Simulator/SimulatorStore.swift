@@ -287,7 +287,7 @@ final class SimulatorStore: ObservableObject {
         encounterId = id
         activeCase = r.intro.map {
             SimCase(id: c.id, intro: $0, title: c.title, difficulty: c.difficulty,
-                    estMinutes: c.estMinutes, slug: c.slug)
+                    estMinutes: c.estMinutes, slug: c.slug, isFree: c.isFree)
         } ?? c
         transcript = []; examResults = [:]; investigationResults = [:]
         resultNames = [:]; revealedFindings = []

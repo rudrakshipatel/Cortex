@@ -123,10 +123,6 @@ struct SimulatorCasesView: View {
         .onChange(of: pictures.made) { reload() }
     }
 
-    /// The one simulator case that's free for non-Pro players (see
-    /// `SimCase.isFree` in the player app). Marked here so it isn't forgotten.
-    private static let freeSimCaseSlug = "MED_SIM_CV_003_AFIB_RVR"
-
     private func rowLabel(_ row: SupabaseService.AdminSimCaseRow) -> some View {
         HStack(spacing: 12) {
             if let have = videos.cases {
@@ -136,7 +132,7 @@ struct SimulatorCasesView: View {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
                     Text(row.title).font(.subheadline.weight(.semibold))
-                    if row.slug == Self.freeSimCaseSlug {
+                    if row.isFree {
                         Text("FREE")
                             .font(.caption2.weight(.bold))
                             .padding(.horizontal, 7).padding(.vertical, 3)

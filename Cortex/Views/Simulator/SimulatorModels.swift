@@ -53,12 +53,18 @@ struct SimCase: Identifiable {
     /// Admin-authored specialty override (from `intro.specialty`). When set, it wins
     /// over the inferred specialty so cases bucket exactly where the admin wants.
     let authoredSpecialty: String?
+    /// The one simulator case free players can play (the acute STEMI case). The server
+    /// says which it is, so it can move without an app update. Everything else is Pro.
+    let isFree: Bool
+    /// Used only when the server doesn't say.
+    static let defaultFreeSlug = "MED_SIM_CARDIO_008_ACUTE_STEMI"
 
     /// Build from a `get_simulator_cases` row.
     init?(_ d: [String: Any]) {
         guard let id = d["id"] as? String else { return nil }
         self.id = id
         slug = d["slug"] as? String ?? ""
+        isFree = d["is_free"] as? Bool ?? (slug == Self.defaultFreeSlug)
         title = d["title"] as? String ?? "Simulator Case"
         difficulty = d["difficulty"] as? String ?? "Resident"
         estMinutes = d["est_minutes"] as? Int ?? 12
@@ -78,8 +84,8 @@ struct SimCase: Identifiable {
     }
 
     /// Build from the `sim_start_encounter` intro payload (same shape, id passed in).
-    init(id: String, intro: [String: Any], title: String, difficulty: String, estMinutes: Int, slug: String) {
-        self.id = id; self.slug = slug; self.title = title
+    init(id: String, intro: [String: Any], title: String, difficulty: String, estMinutes: Int, slug: String, isFree: Bool = false) {
+        self.id = id; self.slug = slug; self.isFree = isFree; self.title = title
         self.difficulty = difficulty; self.estMinutes = estMinutes
         let p = intro["patient"] as? [String: Any] ?? [:]
         patientName = p["name"] as? String ?? "Patient"
@@ -135,14 +141,6 @@ struct SimCase: Identifiable {
         // a patient who can't give a history) — see PatientAvatar.
         return PatientAvatar.pick(age: patientAge, sex: patientSex,
                                   text: chiefComplaint + " " + title, seed: id)
-    }
-
-    /// The one simulator case free players can play — "A Sudden Fluttering Heart"
-    /// (the AFib-with-RVR case). It's a Cardiology case, so it surfaces in the
-    /// first (alphabetical) specialty bucket. Everything else is Pro-only.
-    var isFree: Bool {
-        slug == "MED_SIM_CV_003_AFIB_RVR" ||
-        title.caseInsensitiveCompare("A Sudden Fluttering Heart") == .orderedSame
     }
 
     /// Countdown shown during the encounter: every case runs 15 minutes.

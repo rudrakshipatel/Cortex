@@ -980,6 +980,7 @@ final class SupabaseService: ObservableObject {
         let title: String
         let difficulty: String
         let isPublished: Bool
+        let isFree: Bool       // the one case free players can play
         let json: String       // pretty-printed full row, for the editor
     }
 
@@ -988,13 +989,15 @@ final class SupabaseService: ObservableObject {
         guard isConfigured else { throw SBError.notConfigured }
         guard isAdminSignedIn else { throw SBError.notSignedIn }
         let (data, _) = try await send(method: "GET",
-            path: "rest/v1/simulator_cases?select=id,slug,title,difficulty,est_minutes,is_published,intro,truth,rubric&order=created_at.desc",
+            path: "rest/v1/simulator_cases?select=id,slug,title,difficulty,est_minutes,is_published,is_free,free_old_apps,intro,truth,rubric&order=created_at.desc",
             admin: true)
         guard let rows = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return [] }
         return rows.compactMap { row in
             guard let id = row["id"] as? String, let slug = row["slug"] as? String else { return nil }
             // Present the editable JSON without the server id (it upserts on slug).
             var editable = row; editable.removeValue(forKey: "id")
+            // Which case is free isn't edited here, so re-saving a case can't change it.
+            editable.removeValue(forKey: "is_free"); editable.removeValue(forKey: "free_old_apps")
             let pretty = (try? JSONSerialization.data(withJSONObject: editable,
                               options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]))
                               .flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
@@ -1002,6 +1005,7 @@ final class SupabaseService: ObservableObject {
                                    title: row["title"] as? String ?? "Simulator Case",
                                    difficulty: row["difficulty"] as? String ?? "Resident",
                                    isPublished: row["is_published"] as? Bool ?? false,
+                                   isFree: row["is_free"] as? Bool == true && row["free_old_apps"] as? Bool != true,
                                    json: pretty)
         }
     }
