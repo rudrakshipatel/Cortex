@@ -17,11 +17,17 @@ enum AMCDemo {
     private static func st(_ id: String, _ title: String, _ disc: String, _ focus: String,
                            _ tasks: [[String: Any]], _ setting: String, _ stem: String,
                            _ name: String, _ age: Int, _ sex: String) -> AMCStation? {
-        AMCStation(["id": id, "slug": id, "title": title, "discipline": disc, "main_focus": focus,
+        AMCStation(["id": id, "slug": id, "title": title, "discipline": disc, "specialty": specialties[id] ?? "", "main_focus": focus,
                     "reading_seconds": 120, "is_published": true, "tasks": tasks,
                     "candidate": ["setting": setting, "stem": stem],
                     "patient": ["name": name, "age": age, "sex": sex]])
     }
+
+    private static let specialties = [
+        "demo-chest": "Cardiology", "demo-rif": "General Surgery", "demo-lump": "Breast Surgery", "demo-preg": "Early Pregnancy",
+        "demo-contra": "Contraception", "demo-fever": "Infectious Diseases", "demo-wheeze": "Respiratory Medicine",
+        "demo-mood": "Mood Disorders", "demo-sleep": "Mood Disorders",
+    ]
 
     static var stations: [AMCStation] {
         [
@@ -124,7 +130,7 @@ enum AMCDemo {
     static var station: AMCStation {
         AMCStation([
             "id": "demo-station", "slug": "demo", "title": "Tiredness in a 34-year-old",
-            "discipline": "medicine", "main_focus": "history_taking", "reading_seconds": 120,
+            "discipline": "medicine", "specialty": "Haematology", "main_focus": "history_taking", "reading_seconds": 120,
             "is_published": false, "is_free": gating,
             "tasks": [
                 AMCTask.builtIns[0].dict.merging(["seconds": 240]) { $1 },

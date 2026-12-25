@@ -3,7 +3,7 @@ import SwiftUI
 // =============================================================================
 // AMC exam mode — the Simulator tab. Same layout as the normal tab (random case
 // on top, section title, buckets, list page, detail page) but AMC stations only,
-// grouped into the five AMC disciplines.
+// grouped into the five AMC disciplines, then into specialties.
 // =============================================================================
 
 struct AMCSimulatorView: View {
@@ -119,21 +119,41 @@ private struct AMCDisciplineCard: View {
     @ObservedObject var amc: AMCStore
     var tone: Int
 
-    private var stations: [AMCStation] { amc.stations.filter { $0.discipline == discipline } }
+    var body: some View {
+        let stations = amc.stations.filter { $0.discipline == discipline }
+        let card = AMCBucketCard(kicker: "AMC", title: discipline.label, stations: stations, amc: amc,
+                                 sticker: discipline.stickerSpecialty, tone: tone)
+        if stations.isEmpty {
+            card
+        } else {
+            NavigationLink { AMCDisciplineList(discipline: discipline, amc: amc) } label: { card }
+                .buttonStyle(PressStyle())
+        }
+    }
+}
+
+/// The coloured bucket: a discipline on the tab, a specialty inside it.
+private struct AMCBucketCard: View {
+    let kicker: String
+    let title: String
+    let stations: [AMCStation]
+    @ObservedObject var amc: AMCStore
+    let sticker: String
+    var tone: Int
 
     var body: some View {
         let t = CXTone.at(tone)
         let count = stations.count
         let solved = stations.filter { amc.isSolved($0.id) }.count
-        let card = HStack(spacing: 14) {
+        HStack(spacing: 14) {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 6) {
-                    Text("AMC").cxKicker(t.sub, size: 10)
+                    Text(kicker).cxKicker(t.sub, size: 10)
                     if count > 0 && solved == count {
                         Image(systemName: "checkmark.seal.fill").font(.system(size: 12)).foregroundStyle(t.text)
                     }
                 }
-                Text(discipline.label).font(CX.title(26)).foregroundStyle(t.text)
+                Text(title).font(CX.title(26)).foregroundStyle(t.text)
                     .lineLimit(1).minimumScaleFactor(0.7)
                 Text(count == 0 ? "Stations coming soon" : "\(count) station\(count == 1 ? "" : "s") · \(solved) practised")
                     .font(CX.body(14)).foregroundStyle(t.sub)
@@ -142,7 +162,7 @@ private struct AMCDisciplineCard: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             Spacer(minLength: 4)
             CXBadge(actionIcon: count == 0 ? "clock" : "play.fill", tone: t, disc: false) {
-                SpecialtySticker(specialty: discipline.stickerSpecialty)
+                SpecialtySticker(specialty: sticker)
             }
         }
         .padding(.horizontal, 20).padding(.vertical, 18)
@@ -152,24 +172,133 @@ private struct AMCDisciplineCard: View {
         .rotationEffect(.degrees(CXTone.tilt(tone)))
         .opacity(count == 0 ? 0.75 : 1)
         .padding(.vertical, 2)
-
-        if count == 0 {
-            card
-        } else {
-            NavigationLink { AMCDisciplineList(discipline: discipline, amc: amc) } label: { card }
-                .buttonStyle(PressStyle())
-        }
     }
 }
 
+/// One discipline (e.g. Medicine): "Random Case" on top, then its specialty
+/// buckets in alphabetical order.
 private struct AMCDisciplineList: View {
     let discipline: AMCDiscipline
     @ObservedObject var amc: AMCStore
     @EnvironmentObject var app: AppState
     @State private var showPro = false
+    @State private var random: AMCStation?
+    @State private var openRandom = false
+
+    private var stations: [AMCStation] { amc.stations.filter { $0.discipline == discipline } }
+
+    var body: some View {
+        let stations = stations
+        let open = stations.filter { amc.isUnlocked($0, isPro: app.isPro, freeCaseUsed: app.freeSimCaseUsed) }
+        AppBackground {
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 14) {
+                    AMCRandomCaseCard(discipline: discipline, locked: open.isEmpty && !stations.isEmpty) {
+                        if let id = AMCSpecialties.randomPick(open: open.map(\.id),
+                                                              practised: Set(open.map(\.id).filter(amc.isSolved)),
+                                                              last: random?.id) {
+                            random = open.first { $0.id == id }
+                            openRandom = true
+                        } else {
+                            showPro = true
+                        }
+                    }
+                    .cxEntrance()
+                    ForEach(Array(AMCSpecialties.buckets(discipline.rawValue, stationSpecialties: stations.map(\.specialty)).enumerated()),
+                            id: \.element) { idx, name in
+                        AMCSpecialtyCard(discipline: discipline, name: name,
+                                         stations: stations.filter { $0.specialty == name }, amc: amc, tone: idx)
+                            .cxEntrance(delay: 0.05 * Double(min(idx + 1, 6)))
+                    }
+                }
+                .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 24)
+            }
+        }
+        .navigationTitle(discipline.label).navigationBarTitleDisplayMode(.inline)
+        .toolbarColorScheme(.light, for: .navigationBar)
+        .navigationDestination(isPresented: $openRandom) {
+            if let random { AMCStationDetail(station: random, amc: amc) }
+        }
+        .sheet(isPresented: $showPro) { GoProSheet() }
+    }
+}
+
+/// "Random Case" at the top of a discipline: the same look as the "Make Your Own
+/// Cases" card on the normal Simulator tab.
+private struct AMCRandomCaseCard: View {
+    let discipline: AMCDiscipline
+    var locked: Bool
+    var action: () -> Void
+
+    var body: some View {
+        let t = CXTone.ink
+        Button(action: action) {
+            HStack(spacing: 14) {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 6) {
+                        Text("ANY SPECIALTY").cxKicker(t.sub, size: 10)
+                        if locked {
+                            Label("PRO", systemImage: "lock.fill").font(CX.label(10))
+                                .foregroundStyle(CX.inkFixed)
+                                .padding(.horizontal, 7).padding(.vertical, 3)
+                                .background(CX.cream, in: Capsule())
+                        }
+                    }
+                    Text("Random Case").font(CX.title(24)).foregroundStyle(t.text)
+                        .lineLimit(1).minimumScaleFactor(0.7)
+                    Text("A surprise patient from any \(discipline.label) specialty.")
+                        .font(CX.body(14)).foregroundStyle(t.sub)
+                        .lineLimit(2, reservesSpace: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Spacer(minLength: 4)
+                CXBadge(actionIcon: locked ? "lock.fill" : "play.fill", tone: t, disc: true) {
+                    Image(systemName: "shuffle").font(.system(size: 26, weight: .semibold))
+                        .foregroundStyle(CX.inkFixed)
+                }
+            }
+            .padding(.horizontal, 20).padding(.vertical, 18)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .cxTile(t.fill, pattern: t.pattern, corner: 26)
+            .shadow(color: CX.inkFixed.opacity(0.12), radius: 10, y: 6)
+            .rotationEffect(.degrees(0.8))
+            .opacity(locked ? 0.93 : 1)
+            .padding(.vertical, 2)
+        }
+        .buttonStyle(PressStyle())
+    }
+}
+
+/// One specialty bucket inside a discipline.
+private struct AMCSpecialtyCard: View {
+    let discipline: AMCDiscipline
+    let name: String
+    let stations: [AMCStation]
+    @ObservedObject var amc: AMCStore
+    var tone: Int
+
+    var body: some View {
+        let card = AMCBucketCard(kicker: discipline.label.uppercased(), title: name, stations: stations, amc: amc,
+                                 sticker: discipline.sticker(for: name), tone: tone)
+        if stations.isEmpty {
+            card
+        } else {
+            NavigationLink { AMCSpecialtyList(discipline: discipline, specialty: name, amc: amc) } label: { card }
+                .buttonStyle(PressStyle())
+        }
+    }
+}
+
+/// The cases inside one specialty bucket.
+private struct AMCSpecialtyList: View {
+    let discipline: AMCDiscipline
+    let specialty: String
+    @ObservedObject var amc: AMCStore
+    @EnvironmentObject var app: AppState
+    @State private var showPro = false
 
     private var stations: [AMCStation] {
-        amc.stations.filter { $0.discipline == discipline }
+        amc.stations.filter { $0.discipline == discipline && $0.specialty == specialty }
             .sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
     }
 
@@ -177,7 +306,7 @@ private struct AMCDisciplineList: View {
         AppBackground {
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("\(stations.count) station\(stations.count == 1 ? "" : "s") in \(discipline.label)")
+                    Text("\(stations.count) station\(stations.count == 1 ? "" : "s") in \(specialty)")
                         .font(CX.label(12)).foregroundStyle(CX.navySoft)
                     ForEach(Array(stations.enumerated()), id: \.element.id) { idx, s in
                         let locked = !amc.isUnlocked(s, isPro: app.isPro, freeCaseUsed: app.freeSimCaseUsed)
@@ -197,7 +326,7 @@ private struct AMCDisciplineList: View {
                 .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 24)
             }
         }
-        .navigationTitle(discipline.label).navigationBarTitleDisplayMode(.inline)
+        .navigationTitle(specialty).navigationBarTitleDisplayMode(.inline)
         .toolbarColorScheme(.light, for: .navigationBar)
         .sheet(isPresented: $showPro) { GoProSheet() }
     }
@@ -212,7 +341,7 @@ private struct AMCStationRow: View {
     var body: some View {
         let t = CXTone.at(tone)
         HStack(spacing: 14) {
-            SpecialtySticker(specialty: station.discipline.stickerSpecialty, size: 54)
+            SpecialtySticker(specialty: station.discipline.sticker(for: station.specialty), size: 54)
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 6) {
                     Text("AMC STATION · \(station.timingLabel)").cxKicker(t.sub, size: 9).lineLimit(1)

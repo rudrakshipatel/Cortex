@@ -64,6 +64,11 @@ enum AMCDiscipline: String, CaseIterable, Identifiable {
         case .mentalHealth: "Psychiatry"
         }
     }
+    /// The sticker for one of its specialty buckets: the specialty's own art, or
+    /// the discipline's when there is none.
+    func sticker(for specialty: String) -> String {
+        self == .mentalHealth || SpecialtySticker.asset(for: specialty) == "spec-medicine" ? stickerSpecialty : specialty
+    }
 }
 
 /// Predominant Assessment Area (the station's main focus).
@@ -199,6 +204,8 @@ struct AMCStation: Identifiable {
     let slug: String
     let title: String
     let discipline: AMCDiscipline
+    /// The bucket it sits in inside its discipline, e.g. "Cardiology" (AMCSpecialties).
+    let specialty: String
     let focus: AMCFocus
     let readingSeconds: Int
     let tasks: [AMCTask]
@@ -223,6 +230,7 @@ struct AMCStation: Identifiable {
         slug = d["slug"] as? String ?? ""
         title = d["title"] as? String ?? "AMC station"
         discipline = AMCDiscipline(rawValue: d["discipline"] as? String ?? "") ?? .medicine
+        specialty = AMCSpecialties.bucket(d["specialty"] as? String, in: discipline.rawValue)
         focus = AMCFocus(rawValue: d["main_focus"] as? String ?? "") ?? .history
         readingSeconds = d["reading_seconds"] as? Int ?? 120
         tasks = (d["tasks"] as? [[String: Any]] ?? []).compactMap(AMCTask.init)

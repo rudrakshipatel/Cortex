@@ -241,6 +241,7 @@ struct DebugRouter: View {
         case "intro":         OnboardingFlow(startAt: .hook)
         case "paywall":       CurionPaywall(onClose: {})
         case "amc_onb":       OnboardingFlow(startAt: .amcMode)
+        case "amc_tab":       AMCSimulatorView(amc: AMCStore())
         case "amc_reading":   AMCStationView(session: AMCDemo.session(phase: .reading), onClose: {})
         case "amc_task":      AMCStationView(session: AMCDemo.session(phase: .task), onClose: {})
         case "amc_result":    AMCResultView(result: AMCDemo.result, onDone: {})

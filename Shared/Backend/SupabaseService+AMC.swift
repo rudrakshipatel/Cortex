@@ -114,7 +114,7 @@ extension SupabaseService {
     // MARK: Admin
 
     struct AdminAMCStationRow: Identifiable {
-        let id: String, slug: String, title: String, discipline: String, focus: String
+        let id: String, slug: String, title: String, discipline: String, specialty: String?, focus: String
         let isPublished: Bool
         let json: String
     }
@@ -140,6 +140,7 @@ extension SupabaseService {
             for k in ["id", "created_at", "updated_at"] { editable.removeValue(forKey: k) }
             return AdminAMCStationRow(id: id, slug: slug, title: row["title"] as? String ?? "Station",
                                       discipline: row["discipline"] as? String ?? "",
+                                      specialty: row["specialty"] as? String,
                                       focus: row["main_focus"] as? String ?? "",
                                       isPublished: row["is_published"] as? Bool ?? false,
                                       json: Self.prettyJSON(editable))
@@ -283,7 +284,7 @@ extension SupabaseService {
 
     /// Generate a station draft with Gemini from the scenario, note photos and
     /// picked AU guidelines. Returns pretty JSON for review — never saved here.
-    func generateAMCStation(scenario: String, discipline: String, focus: String, tasks: [AMCTask],
+    func generateAMCStation(scenario: String, discipline: String, specialty: String, focus: String, tasks: [AMCTask],
                             notePaths: [String], guidelineIds: [String], slug: String?) async throws -> String {
         guard isAdminSignedIn else { throw SBError.notSignedIn }
         var args: [String: Any] = ["scenario": scenario, "discipline": discipline, "main_focus": focus,
@@ -300,6 +301,7 @@ extension SupabaseService {
             cand["stem"] = scenario.trimmingCharacters(in: .whitespacesAndNewlines)
             cand["setting"] = ""
             st["candidate"] = cand
+            st["specialty"] = specialty   // the bucket players find it in
             return Self.prettyJSON(st)
         } catch let SBError.http(_, msg) {
             if let d = msg.data(using: .utf8), let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any],

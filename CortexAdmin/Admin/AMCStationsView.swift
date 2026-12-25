@@ -45,7 +45,7 @@ struct AMCStationsView: View {
                     NavigationLink { AMCStationJSONEditor(initialJSON: r.json, reload: reload) } label: {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(r.title).font(.headline)
-                            Text("\(AMCDiscipline(rawValue: r.discipline)?.label ?? r.discipline) · \(AMCFocus(rawValue: r.focus)?.label ?? r.focus)")
+                            Text("\(AMCDiscipline(rawValue: r.discipline)?.label ?? r.discipline) · \(AMCSpecialties.bucket(r.specialty, in: r.discipline)) · \(AMCFocus(rawValue: r.focus)?.label ?? r.focus)")
                                 .font(.caption).foregroundStyle(.secondary)
                             Text(r.isPublished ? "Published" : "Draft").font(.caption.bold())
                                 .foregroundStyle(r.isPublished ? .green : .orange)
@@ -101,6 +101,8 @@ struct AMCStationBuilder: View {
     var reload: () -> Void
 
     @State private var discipline: AMCDiscipline = .medicine
+    /// The bucket inside the discipline ("" = not chosen yet).
+    @State private var specialty = ""
     @State private var focus: AMCFocus = .history
     @State private var slug = ""
     @State private var scenario = ""
@@ -131,7 +133,7 @@ struct AMCStationBuilder: View {
     private var imagesMissing: Bool { tasks.contains { $0.onScreen == .image && ($0.imageURL ?? "").isEmpty } }
     private var canGenerate: Bool {
         total == 480 && !scenario.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && !generating && !uploadingNotes && !readingStem && !imagesMissing
+            && !generating && !uploadingNotes && !readingStem && !imagesMissing && !specialty.isEmpty
     }
 
     var body: some View {
@@ -140,6 +142,13 @@ struct AMCStationBuilder: View {
 
             Section("Station") {
                 Picker("Discipline", selection: $discipline) { ForEach(AMCDiscipline.allCases) { Text($0.label).tag($0) } }
+                Picker("Specialty", selection: $specialty) {
+                    Text("Choose…").tag("")
+                    ForEach(AMCSpecialties.list(discipline.rawValue), id: \.self) { Text($0).tag($0) }
+                }
+                .onChange(of: discipline) { _, d in
+                    if !AMCSpecialties.list(d.rawValue).contains(specialty) { specialty = "" }
+                }
                 Picker("Main focus (PAA)", selection: $focus) { ForEach(AMCFocus.allCases) { Text($0.label).tag($0) } }
                 TextField("Slug (optional, e.g. amc-chest-pain-1)", text: $slug)
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -250,6 +259,7 @@ struct AMCStationBuilder: View {
                     }
                 }
                 .disabled(!canGenerate)
+                if specialty.isEmpty { Text("Choose the specialty first — it's the bucket players find the case in.").font(.caption).foregroundStyle(.orange) }
                 if imagesMissing { Text("Upload the real image for every image task first.").font(.caption).foregroundStyle(.orange) }
             } footer: {
                 Text("Generates candidate info, the SP script, examiner info (aim, expectations, findings item by item, diagnosis) and the mark sheet. You review and save it as a draft.")
@@ -403,7 +413,7 @@ struct AMCStationBuilder: View {
         defer { generating = false }
         do {
             generatedJSON = try await sb.generateAMCStation(
-                scenario: scenario, discipline: discipline.rawValue, focus: focus.rawValue, tasks: tasks,
+                scenario: scenario, discipline: discipline.rawValue, specialty: specialty, focus: focus.rawValue, tasks: tasks,
                 notePaths: notePaths, guidelineIds: Array(pickedGuidelines),
                 slug: slug.trimmingCharacters(in: .whitespaces))
         } catch { self.error = error.localizedDescription }
@@ -459,6 +469,7 @@ struct AMCStationJSONEditor: View {
       "slug": "amc-example-1",
       "title": "Chest pain",
       "discipline": "medicine",
+      "specialty": "Cardiology",
       "main_focus": "history_taking",
       "reading_seconds": 120,
       "is_published": false,
