@@ -33,6 +33,8 @@ struct SimulatorCasesView: View {
     @State private var loading = false
     @State private var error: String?
     @State private var busyId: String?
+    @State private var oldStills: [(caseId: String, image: SimResultImage)] = []
+    @State private var confirmFilms = false
 
     var body: some View {
         List {
@@ -74,6 +76,22 @@ struct SimulatorCasesView: View {
                 }
             } footer: {
                 Text("Opens the JSON editor pre-filled with a complete example. The AI patient only speaks facts from the case — ground truth stays on the server.")
+            }
+
+            if !oldStills.isEmpty {
+                Section {
+                    Button { confirmFilms = true } label: {
+                        Label("Turn \(oldStills.count) older scan\(oldStills.count == 1 ? "" : "s") into videos", systemImage: "film.stack").foregroundStyle(CX.teal)
+                    }
+                    .confirmationDialog("Make \(oldStills.count) videos?", isPresented: $confirmFilms, titleVisibility: .visible) {
+                        Button("Make videos") {
+                            for old in oldStills { pictures.make(old.image, caseId: old.caseId) }
+                            oldStills = []
+                        }
+                    } message: { Text("Each one is painted by the image model and costs a few US cents. The still is replaced when its video is ready.") }
+                } footer: {
+                    Text("CT, MRI, ultrasound, echo and angiogram results that still show one picture. New cases get videos by themselves. Keep Curion Admin open while they are made.")
+                }
             }
 
             Section {
@@ -170,6 +188,7 @@ struct SimulatorCasesView: View {
         do {
             rows = try await sb.fetchSimulatorCasesAdmin()
             pictures.start(rows)
+            oldStills = pictures.oldStills(rows)
             error = nil
             await videos.refresh()
         } catch {

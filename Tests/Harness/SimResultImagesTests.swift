@@ -29,7 +29,7 @@ func runSimResultImagesTests() {
     var ct = described[0]
     let name = SimResultImages.storageName(slug: "S1", ct)
     check(name == SimResultImages.storageName(slug: "S1", ct) && name != SimResultImages.storageName(slug: "S2", ct), "storage name is stable and per case")
-    check(name.range(of: #"^sim/[0-9a-f]{32}\.jpg$"#, options: .regularExpression) != nil, "the link gives nothing away")
+    check(name.range(of: #"^sim/[0-9a-f]{32}-film-scroll\.jpg$"#, options: .regularExpression) != nil, "the link says only that it is a scroll film, nothing about the case")
     check(SimResultImages.needsPicture(slug: "S1", ct), "no picture yet")
     ct.url = "https://x/\(name)?v=2"
     check(!SimResultImages.needsPicture(slug: "S1", ct), "picture made")

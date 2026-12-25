@@ -75,7 +75,12 @@ struct AdminDashboard: View {
         .tint(CX.orange)
         // A case sent from Curion Case Studio gets its result pictures without being opened.
         .task(id: "\(sb.isAdminSignedIn) \(scenePhase == .active)") {
-            if sb.isAdminSignedIn, scenePhase == .active { await SimPictureMaker.shared.check() }
+            if sb.isAdminSignedIn, scenePhase == .active {
+                await SimPictureMaker.shared.check()
+#if DEBUG
+                await SimPictureMaker.shared.makeAskedAtLaunch()
+#endif
+            }
         }
     }
 

@@ -37,7 +37,7 @@ struct SimPictureResult: View {
         if let url = row.imageURL {
             SimStoredPicture(url: url, name: row.name)
         } else if let image = store.investigationImages[row.name].flatMap(UIImage.init(data:)) {
-            SimPicture(image: image, name: row.name)
+            SimPicture(image: image, name: row.name, motion: row.motion)
         } else if store.imageFailed.contains(row.name) {
             Button { store.imageFailed.remove(row.name) } label: {
                 SimPictureBox { Label("Couldn't make the picture. Tap to try again.", systemImage: "arrow.clockwise") }
@@ -74,15 +74,21 @@ private struct SimPictureBox<Content: View>: View {
     }
 }
 
-/// Tap to open it full screen and zoom.
+/// A still, or a moving scan playing on a loop. Tap to open it full screen and zoom.
 private struct SimPicture: View {
     let image: UIImage
     let name: String
+    let motion: SimFilm.Motion?
+    @State private var frames: [UIImage]?
     @State private var open = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Button { open = true } label: {
-            Image(uiImage: image).resizable().scaledToFit()
+            Group {
+                if let motion, let frames { SimFilmView(frames: frames, motion: motion, playing: !reduceMotion && !open) }
+                else { Image(uiImage: image).resizable().scaledToFit() }
+            }
                 .clipShape(RoundedRectangle(cornerRadius: 12))
                 .overlay(RoundedRectangle(cornerRadius: 12).stroke(Sim.hair, lineWidth: 1))
                 .overlay(alignment: .topTrailing) {
@@ -92,8 +98,11 @@ private struct SimPicture: View {
                 .frame(maxWidth: .infinity, maxHeight: 380)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Picture of \(name). Opens full screen.")
-        .fullScreenCover(isPresented: $open) { SimPictureViewer(image: image, name: name) }
+        .accessibilityLabel("\(motion == nil ? "Picture" : "Video") of \(name). Opens full screen.")
+        .onAppear { if motion != nil, frames == nil { frames = SimFilm.frames(image) } }
+        .fullScreenCover(isPresented: $open) {
+            SimPictureViewer(image: image, name: name, motion: motion, frames: frames, playing: !reduceMotion)
+        }
     }
 }
 
@@ -108,7 +117,7 @@ private struct SimStoredPicture: View {
     var body: some View {
         Group {
             if let image {
-                SimPicture(image: image, name: name)
+                SimPicture(image: image, name: name, motion: SimFilm.motion(of: url))
             } else if failed {
                 Button { failed = false; attempt += 1 } label: {
                     SimPictureBox { Label("Couldn't load the picture. Tap to try again.", systemImage: "arrow.clockwise") }
@@ -133,15 +142,26 @@ private struct SimStoredPicture: View {
 private struct SimPictureViewer: View {
     let image: UIImage
     let name: String
+    let motion: SimFilm.Motion?
+    let frames: [UIImage]?
+    @State var playing: Bool
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         ZStack(alignment: .top) {
             Color.black.ignoresSafeArea()
-            ZoomingImage(image: image).ignoresSafeArea()
+            ZoomingImage(image: motion.flatMap { frames?[$0.still] } ?? image,
+                         film: motion.flatMap { m in frames.map { f in m.order.map { f[$0] } } } ?? [],
+                         step: motion?.step ?? 1, playing: playing).ignoresSafeArea()
             HStack {
                 Text(name).font(Sim.title(15, .semibold)).foregroundStyle(.white).lineLimit(2)
                 Spacer()
+                if frames != nil {
+                    Button { playing.toggle() } label: {
+                        Image(systemName: playing ? "pause.fill" : "play.fill").font(.system(size: 15, weight: .bold)).foregroundStyle(.white)
+                            .frame(width: 44, height: 44).background(.white.opacity(0.18), in: Circle())
+                    }.accessibilityLabel(playing ? "Pause" : "Play")
+                }
                 Button { dismiss() } label: {
                     Image(systemName: "xmark").font(.system(size: 15, weight: .bold)).foregroundStyle(.white)
                         .frame(width: 44, height: 44).background(.white.opacity(0.18), in: Circle())
@@ -155,9 +175,13 @@ private struct SimPictureViewer: View {
 /// Pinch or double-tap to zoom, drag to move.
 private struct ZoomingImage: UIViewRepresentable {
     let image: UIImage
+    let film: [UIImage]      // in playing order; empty for a still
+    let step: Double         // how long each frame stays
+    let playing: Bool
 
     func makeUIView(context: Context) -> ZoomView { ZoomView(image) }
-    func updateUIView(_ view: ZoomView, context: Context) {}
+    func updateUIView(_ view: ZoomView, context: Context) { view.play(film, step: step, playing: playing) }
+    static func dismantleUIView(_ view: ZoomView, coordinator: ()) { view.play([], step: 1, playing: false) }
 
     final class ZoomView: UIScrollView, UIScrollViewDelegate {
         private let picture: UIImageView
@@ -177,6 +201,21 @@ private struct ZoomingImage: UIViewRepresentable {
             addGestureRecognizer(twice)
         }
         required init?(coder: NSCoder) { nil }
+
+        private var timer: Timer?
+        private var at = 0
+
+        /// Pausing keeps the frame on screen, and playing carries on from it.
+        func play(_ film: [UIImage], step: Double, playing: Bool) {
+            guard playing != (timer != nil) else { return }
+            timer?.invalidate(); timer = nil
+            guard playing, !film.isEmpty else { return }
+            timer = Timer.scheduledTimer(withTimeInterval: step, repeats: true) { [weak self] _ in
+                guard let self else { return }
+                at = (at + 1) % film.count
+                picture.image = film[at]
+            }
+        }
 
         override func layoutSubviews() {
             super.layoutSubviews()

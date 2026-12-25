@@ -59,6 +59,9 @@ struct SimMonitorRow: Identifiable {
     var pictureType: String? {
         pending ? nil : SimPictureFinding.type(name: name, category: category, imageType: imageURL == nil ? nil : imageType ?? "scan", result: value)
     }
+    /// How this scan moves when the app has its picture made; nil for a still. A stored
+    /// picture says so itself (SimFilm.motion(of:)).
+    var motion: SimFilm.Motion? { SimFilm.motion(type: pictureType, name: name) }
 }
 
 struct SimTimelineEntry: Identifiable {

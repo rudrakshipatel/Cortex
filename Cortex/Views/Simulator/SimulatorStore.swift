@@ -1022,7 +1022,8 @@ final class SimulatorStore: ObservableObject {
         // Its own task: leaving the screen must not cancel a picture that is being made.
         let data = await Task { [sb, caseId = activeCase?.id, encounterId] in
             await sb.simInvestigationImage(name: name, result: row.value,
-                                           prompt: row.imagePrompt ?? SimPictureFinding.prompt(name: name, result: row.value),
+                                           prompt: row.motion.map { SimFilm.prompt(name: name, result: row.value, motion: $0) }
+                                               ?? row.imagePrompt ?? SimPictureFinding.prompt(name: name, result: row.value),
                                            caseId: caseId, encounterId: encounterId)
         }.value
         if let data, !data.isEmpty {

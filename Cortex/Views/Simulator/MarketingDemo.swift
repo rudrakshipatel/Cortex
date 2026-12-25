@@ -50,7 +50,9 @@ enum MarketingDemo {
             ] + (ProcessInfo.processInfo.environment["CX_SCAN_PICTURE"] == nil ? [] : [
                 ["name": "Chest X-ray", "result": "Hyperinflated lungs with low, flattened diaphragms.", "abnormal": true, "category": "xray"],
                 ["name": "CT Chest", "result": "Normal chest CT.", "abnormal": false, "category": "ct"],
-            ]) + [
+            ]) + (ProcessInfo.processInfo.environment["CX_SCAN_FILM"].map { film in [
+                ["name": "CT Chest", "result": "Normal chest CT.", "abnormal": false, "category": "ct", "imageUrl": film, "imageType": "ct"],
+            ] } ?? []) + [
                 ["name": "Portable Chest X-Ray", "result": "", "pending": true, "etaMin": 8],
             ],
             "differentials": ["Atrial fibrillation with RVR", "Atrial flutter", "SVT"],
@@ -107,6 +109,7 @@ enum MarketingDemo {
         s.encounterId = "demo-encounter"
         s.phase = .history
         s.monitor = SimMonitor(monitorDict)
+        // `CX_SCAN_FILM=<file url ending in -film-scroll.jpg>`: a CT that plays as a film.
         // `CX_SCAN_PICTURE=<file url>`: a scan illustration that has already been made.
         if let scan = ProcessInfo.processInfo.environment["CX_SCAN_PICTURE"].flatMap(URL.init(string:)), let d = try? Data(contentsOf: scan) {
             s.investigationImages["Chest X-ray"] = d

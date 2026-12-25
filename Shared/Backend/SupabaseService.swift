@@ -796,11 +796,13 @@ final class SupabaseService: ObservableObject {
         return link
     }
 
-    /// Ask the server for one picture: `image_base64` for a scan, or `ecg` measurements to draw.
-    func makeResultPicture(_ i: SimResultImage, age: Any?, sex: String?) async throws -> [String: Any] {
+    /// Ask the server for one picture: `image_base64`.
+    func makeResultPicture(_ i: SimResultImage, age: Any?, ageMonths: Any?, sex: String?) async throws -> [String: Any] {
         guard isAdminSignedIn else { throw SBError.notSignedIn }
         var args: [String: Any] = ["type": i.type, "name": i.investigation, "description": i.description]
+        if i.motion != nil { args["film"] = true }
         if let age = age as? NSNumber { args["age"] = age }
+        if let ageMonths = ageMonths as? NSNumber { args["age_months"] = ageMonths }
         if let sex { args["sex"] = sex.lowercased() }
         do {
             let (data, _) = try await send(method: "POST", path: "functions/v1/sim-case-image",

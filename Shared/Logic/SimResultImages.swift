@@ -20,6 +20,8 @@ struct SimResultImage: Equatable, Identifiable {
     var description: String
     var url: String?
     var id: String { investigation }
+    /// Set when it is a film (CT, MRI, echo…) rather than one still.
+    var motion: SimFilm.Motion? { SimFilm.motion(type: type, name: investigation) }
 
     var dict: [String: Any] {
         var d: [String: Any] = ["investigation": investigation, "type": type, "description": description]
@@ -92,13 +94,23 @@ enum SimResultImages {
     /// unchanged finds its picture, and a changed description gets a new one. Hashed:
     /// the link must not give away the case.
     static func storageName(slug: String, _ i: SimResultImage) -> String {
-        let hash = SHA256.hash(data: Data("\(slug)\n\(i.investigation)\n\(i.type)\n\(i.description)".utf8))
-        return "sim/" + hash.prefix(16).map { String(format: "%02x", $0) }.joined() + ".jpg"
+        baseName(slug: slug, i) + (i.motion.map(SimFilm.nameEnding) ?? ".jpg")
     }
 
-    /// Has no picture yet, or its description changed since the picture was made.
+    private static func baseName(slug: String, _ i: SimResultImage) -> String {
+        let hash = SHA256.hash(data: Data("\(slug)\n\(i.investigation)\n\(i.type)\n\(i.description)".utf8))
+        return "sim/" + hash.prefix(16).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Has no picture yet, or its description changed since the picture was made. A still
+    /// made before films existed counts as made: turning it into a film is the admin's choice.
     static func needsPicture(slug: String, _ i: SimResultImage) -> Bool {
-        !(i.url ?? "").contains(storageName(slug: slug, i))
+        !(i.url ?? "").contains(storageName(slug: slug, i)) && !isOldStill(slug: slug, i)
+    }
+
+    /// A still, made before films existed, of a scan that now gets a film.
+    static func isOldStill(slug: String, _ i: SimResultImage) -> Bool {
+        i.motion != nil && (i.url ?? "").contains(baseName(slug: slug, i) + ".jpg")
     }
 
     /// `truth` with a finished picture on its investigation. Unchanged when the case moved
