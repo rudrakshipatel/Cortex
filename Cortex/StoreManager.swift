@@ -172,6 +172,7 @@ final class StoreManager: ObservableObject {
         let result = try await Purchases.shared.purchase(package: plan.package)
         if result.userCancelled { return .cancelled }
         apply(result.customerInfo)
+        CreatorLinks.purchaseCompleted()
         // Feedback only once RevenueCat has verified the Pro entitlement.
         if isPro { Feedback.play(.subscriptionPurchased) }
         return .success

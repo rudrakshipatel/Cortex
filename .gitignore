@@ -42,3 +42,6 @@ Config/Staging.local.xcconfig
 
 # AppsFlyer dev key (paste it in locally; never commit)
 Config/AppsFlyer.xcconfig
+
+# GoMarketMe API key (paste it in locally; never commit)
+Config/GoMarketMe.xcconfig

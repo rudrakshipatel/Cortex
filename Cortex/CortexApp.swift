@@ -23,6 +23,8 @@ struct CortexApp: App {
         Feedback.isEnabled = true
         // AppsFlyer attribution (no-op until a Dev Key is set in Config/AppsFlyer.xcconfig).
         Attribution.configure()
+        // GoMarketMe: did a creator's link bring this new player?
+        CreatorLinks.start()
     }
 
     var body: some Scene {

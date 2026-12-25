@@ -11,6 +11,7 @@
 		100000000000000000000D03 /* RiveRuntime in Frameworks */ = {isa = PBXBuildFile; productRef = 100000000000000000000D02 /* RiveRuntime */; };
 		100000000000000000000E03 /* PostHog in Frameworks */ = {isa = PBXBuildFile; productRef = 100000000000000000000E02 /* PostHog */; };
 		1000000000000000000002A3 /* AppsFlyerLib in Frameworks */ = {isa = PBXBuildFile; productRef = 1000000000000000000002A2 /* AppsFlyerLib */; };
+		1000000000000000000003A3 /* GoMarketMe in Frameworks */ = {isa = PBXBuildFile; productRef = 1000000000000000000003A2 /* GoMarketMe */; };
 		200000000000000000000F0B /* CurionWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 200000000000000000000F03 /* CurionWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
@@ -63,6 +64,7 @@
 				100000000000000000000D03 /* RiveRuntime in Frameworks */,
 				100000000000000000000E03 /* PostHog in Frameworks */,
 				1000000000000000000002A3 /* AppsFlyerLib in Frameworks */,
+				1000000000000000000003A3 /* GoMarketMe in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -143,6 +145,7 @@
 				100000000000000000000D02 /* RiveRuntime */,
 				100000000000000000000E02 /* PostHog */,
 				1000000000000000000002A2 /* AppsFlyerLib */,
+				1000000000000000000003A2 /* GoMarketMe */,
 			);
 			productName = Cortex;
 			productReference = 100000000000000000000A4 /* Cortex.app */;
@@ -226,6 +229,7 @@
 				100000000000000000000D01 /* XCRemoteSwiftPackageReference "rive-ios" */,
 				100000000000000000000E01 /* XCRemoteSwiftPackageReference "posthog-ios" */,
 				1000000000000000000002A1 /* XCRemoteSwiftPackageReference "AppsFlyerFramework" */,
+				1000000000000000000003A1 /* XCRemoteSwiftPackageReference "gomarketme-swift" */,
 			);
 			productRefGroup = 100000000000000000000A2 /* Products */;
 			projectDirPath = "";
@@ -591,6 +595,14 @@
 				minimumVersion = 7.1.0;
 			};
 		};
+		1000000000000000000003A1 /* XCRemoteSwiftPackageReference "gomarketme-swift" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/GoMarketMe/gomarketme-swift";
+			requirement = {
+				kind = exactVersion;
+				version = 6.0.2;
+			};
+		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
@@ -613,6 +625,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = 1000000000000000000002A1 /* XCRemoteSwiftPackageReference "AppsFlyerFramework" */;
 			productName = AppsFlyerLib;
+		};
+		1000000000000000000003A2 /* GoMarketMe */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 1000000000000000000003A1 /* XCRemoteSwiftPackageReference "gomarketme-swift" */;
+			productName = GoMarketMe;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

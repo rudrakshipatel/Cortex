@@ -1,5 +1,5 @@
 {
-  "originHash" : "25b02473e873e2bec8e2e481e1288fc20ed3243e21e94d340938debe58b4c18b",
+  "originHash" : "159ee97eeee6dbe65dad06250d9708059b1c3e455d16666e0e0738d5ee1b1e4d",
   "pins" : [
     {
       "identity" : "appsflyerframework",
@@ -8,6 +8,15 @@
       "state" : {
         "revision" : "f0a438c1031fa4d0ebd2bb2e7dc715da43663f84",
         "version" : "7.1.0"
+      }
+    },
+    {
+      "identity" : "gomarketme-swift",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/GoMarketMe/gomarketme-swift",
+      "state" : {
+        "revision" : "8b10d11591cd14006554d6ec25b58d3450a865b1",
+        "version" : "6.0.2"
       }
     },
     {

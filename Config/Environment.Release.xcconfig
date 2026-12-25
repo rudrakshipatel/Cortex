@@ -8,3 +8,6 @@ CURION_STAGING_REVENUECAT_KEY =
 
 // AppsFlyer dev key (blank = off; file is git-ignored).
 #include? "AppsFlyer.xcconfig"
+
+// GoMarketMe API key for creator links (blank = off; file is git-ignored).
+#include? "GoMarketMe.xcconfig"
