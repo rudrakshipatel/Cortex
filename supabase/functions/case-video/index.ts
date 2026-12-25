@@ -6,9 +6,9 @@
 //
 // POST { action, case_id, … }
 //   play                      signed-in player who has finished this case
-//                             → { video: { url, duration_seconds } } or { video: null }
+//                             → { video: { url, duration_seconds, poster_seconds } } or { video: null }
 //   upload  { bytes }         admin → { url, key }: PUT the MP4 there (video/mp4)
-//   save    { key, duration_seconds? }  admin, after the upload → { ok }
+//   save    { key, duration_seconds?, poster_seconds? }  admin, after the upload → { ok }
 //   preview                   admin → same as play
 //   remove                    admin → { ok }
 //
@@ -67,14 +67,14 @@ Deno.serve(async (req) => {
   const files = storage();
   const row = async () => {
     const { data, error } = await service.from("simulator_case_videos")
-      .select("object_key,duration_seconds").eq("case_id", caseId).maybeSingle();
+      .select("object_key,duration_seconds,poster_seconds").eq("case_id", caseId).maybeSingle();
     if (error) throw error;
-    return data as { object_key: string; duration_seconds: number | null } | null;
+    return data as { object_key: string; duration_seconds: number | null; poster_seconds: number | null } | null;
   };
   const video = async () => {
     const found = files ? await row() : null;
     return found && files
-      ? { url: await files.link("GET", found.object_key, PLAY_SECONDS), duration_seconds: found.duration_seconds }
+      ? { url: await files.link("GET", found.object_key, PLAY_SECONDS), duration_seconds: found.duration_seconds, poster_seconds: found.poster_seconds }
       : null;
   };
 
@@ -114,9 +114,12 @@ Deno.serve(async (req) => {
         const bytes = await files.size(key);
         if (!bytes) return json({ error: "The video didn't arrive. Upload it again." }, 409);
         const seconds = Math.round(Number(body.duration_seconds));
+        // The moment shown before Play. A replaced video never keeps the old one's.
+        const poster = typeof body.poster_seconds === "number" && body.poster_seconds >= 0 && body.poster_seconds < 3600
+          ? Math.round(body.poster_seconds * 10) / 10 : null;
         const before = await row();
         const { error } = await service.from("simulator_case_videos").upsert({
-          case_id: caseId, object_key: key, bytes, duration_seconds: seconds > 0 ? seconds : null,
+          case_id: caseId, object_key: key, bytes, duration_seconds: seconds > 0 ? seconds : null, poster_seconds: poster,
           updated_at: new Date().toISOString(),
         });
         if (error) throw error;

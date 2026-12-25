@@ -4,12 +4,21 @@ import Foundation
 struct CaseVideo: Equatable {
     let url: URL
     let seconds: Int?
+    /// The moment shown as the still picture before Play: the page with the patient's details.
+    let poster: Double
 
-    init(url: URL, seconds: Int?) { self.url = url; self.seconds = seconds }
+    /// Every lecture opens on an empty page; by this moment its patient is on screen.
+    static let usualPoster = 9.0
+
+    init(url: URL, seconds: Int?, poster: Double? = nil) {
+        self.url = url; self.seconds = seconds
+        self.poster = poster.flatMap { $0 >= 0 ? $0 : nil } ?? Self.usualPoster
+    }
 
     init?(_ d: [String: Any]?) {
         guard let d, let url = (d["url"] as? String).flatMap(URL.init(string:)) else { return nil }
-        self.init(url: url, seconds: (d["duration_seconds"] as? NSNumber)?.intValue)
+        self.init(url: url, seconds: (d["duration_seconds"] as? NSNumber)?.intValue,
+                  poster: (d["poster_seconds"] as? NSNumber)?.doubleValue)
     }
 }
 

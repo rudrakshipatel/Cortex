@@ -16,6 +16,7 @@ struct SimLectureVideo: View {
         VStack(alignment: .leading, spacing: 12) {
             ZStack {
                 LecturePlayerView(playback: playback)
+                    .accessibilityHidden(!playback.started)
                 if playback.failed {
                     Button(action: onReload) {
                         Label("Couldn't play the video. Tap to try again.", systemImage: "arrow.clockwise")
@@ -24,7 +25,7 @@ struct SimLectureVideo: View {
                     }.buttonStyle(.plain)
                 } else if !playback.started {
                     // Apple's controls stay hidden until the first tap: show where to press.
-                    Button { playback.player.playImmediately(atRate: playback.speed) } label: {
+                    Button { playback.start() } label: {
                         Image(systemName: "play.fill").font(.system(size: 26)).foregroundStyle(.white)
                             .frame(width: 68, height: 68).background(.black.opacity(0.6), in: Circle())
                             .overlay(Circle().stroke(.white, lineWidth: 2))
@@ -56,8 +57,8 @@ struct SimLectureVideo: View {
                 }
             }
         }
-        .onAppear { playback.load(video.url) }
-        .onChange(of: video) { _, new in playback.load(new.url) }
+        .onAppear { playback.load(video) }
+        .onChange(of: video) { _, new in playback.load(new) }
     }
 }
 
@@ -79,12 +80,13 @@ final class LecturePlayback: ObservableObject {
         })
     }
 
-    func load(_ new: URL) {
-        guard new != url else { return }
+    func load(_ video: CaseVideo) {
+        guard video.url != url else { return }
+        // Before the first Play: the still picture with the patient's details.
         // A fresh link after a failure carries on where the video stopped.
-        let at = url == nil ? .zero : player.currentTime()
-        url = new; failed = false
-        let item = AVPlayerItem(url: new)
+        let at = started ? player.currentTime() : CMTime(seconds: video.poster, preferredTimescale: 600)
+        url = video.url; failed = false
+        let item = AVPlayerItem(url: video.url)
         item.audioTimePitchAlgorithm = .timeDomain      // keeps the voice natural at other speeds
         if watching.count > 1 { watching.removeLast() }
         watching.append(item.observe(\.status) { [weak self] i, _ in
@@ -92,7 +94,17 @@ final class LecturePlayback: ObservableObject {
             Task { @MainActor in if failed { self?.failed = true } }
         })
         player.replaceCurrentItem(with: item)
-        if at.isNumeric, at > .zero { player.seek(to: at) }
+        if at.isNumeric, at > .zero { player.seek(to: at, toleranceBefore: .zero, toleranceAfter: .zero) }
+    }
+
+    /// The first Play: from the beginning, not from the still picture.
+    func start() {
+        player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                self.player.playImmediately(atRate: self.speed)
+            }
+        }
     }
 
     func setSpeed(_ s: Float) {

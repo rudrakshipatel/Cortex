@@ -87,6 +87,19 @@ test("unfinished case, or only another one finished → nothing (it gives the di
   assertEquals((await call(PLAYER, { action: "play", case_id: CASE })).body, { video: null });
 });
 
+test("the still picture's moment: saved with the video, forgotten when the video is replaced", async () => {
+  finish();
+  const save = async (poster_seconds: unknown) => {
+    const up = await call(ADMIN, { action: "upload", case_id: CASE, bytes: 1000 });
+    stored.set(up.body.key, 1000);
+    await call(ADMIN, { action: "save", case_id: CASE, key: up.body.key, duration_seconds: 61, poster_seconds });
+    return (await call(PLAYER, { action: "play", case_id: CASE })).body.video.poster_seconds;
+  };
+  assertEquals(await save(15.64), 15.6);
+  assertEquals(await save(undefined), null);
+  for (const bad of [-1, "12", 1e9, null]) assertEquals(await save(bad), null);
+});
+
 test("a video that never arrived isn't saved", async () => {
   const up = await call(ADMIN, { action: "upload", case_id: CASE, bytes: 1000 });
   assertEquals((await call(ADMIN, { action: "save", case_id: CASE, key: up.body.key })).status, 409);
