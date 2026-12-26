@@ -24,8 +24,9 @@
 //   stored as result.debrief. Idempotent; { pending: true } while it's written.
 //   Not charged unless AMC_DEBRIEF_CHARGE=1.
 //
-// Model: AMC_MARK_MODEL (default gemini-3.8-flash; gemini-2.5-pro is retired for new keys),
-// falling back to AMC_MARK_FALLBACK_MODEL (default gemini-2.5-flash); thinking AMC_MARK_THINKING (default 4096).
+// Model (marking and debrief): AMC_MARK_MODEL (default gemini-2.5-flash, as in the simulator's
+// debrief; since 1 Dec 2026 Google answers that name with gemini-3.5-flash-lite, same price),
+// falling back to AMC_MARK_FALLBACK_MODEL (default gemini-3.8-flash); thinking AMC_MARK_THINKING (default 4096).
 // =============================================================================
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
@@ -105,13 +106,13 @@ Deno.serve(async (req) => {
   const router = buildRouter(Deno.env.get, (log) => modelCalls.push(log));
   const spec = router.spec("evaluation");
   spec.provider = "gemini";
-  spec.model = Deno.env.get("AMC_MARK_MODEL") ?? "gemini-3.8-flash";
+  spec.model = Deno.env.get("AMC_MARK_MODEL") ?? "gemini-2.5-flash";
   spec.temperature = 0.1;
   const thinking = Number(Deno.env.get("AMC_MARK_THINKING") ?? "4096");
   spec.thinkingBudget = Number.isFinite(thinking) ? thinking : 4096;
   spec.maxTokens = 32768;
-  // A model Google retires (or a transient failure) falls back to the simulator's proven model.
-  spec.fallback = { ...spec, model: Deno.env.get("AMC_MARK_FALLBACK_MODEL") ?? "gemini-2.5-flash", fallback: undefined };
+  // A model Google retires (or a transient failure) falls back to the bigger model.
+  spec.fallback = { ...spec, model: Deno.env.get("AMC_MARK_FALLBACK_MODEL") ?? "gemini-3.8-flash", fallback: undefined };
 
   const user = markingUser(station, lines, timeUsed);
   const markOnce = async (): Promise<MarkPass> => {
@@ -210,12 +211,12 @@ async function debrief(
   const router = buildRouter(Deno.env.get, (log) => modelCalls.push(log));
   const spec = router.spec("evaluation");
   spec.provider = "gemini";
-  spec.model = Deno.env.get("AMC_DEBRIEF_MODEL") ?? Deno.env.get("AMC_MARK_MODEL") ?? "gemini-3.8-flash";
+  spec.model = Deno.env.get("AMC_DEBRIEF_MODEL") ?? Deno.env.get("AMC_MARK_MODEL") ?? "gemini-2.5-flash";
   spec.temperature = 0.2;
   const thinking = Number(Deno.env.get("AMC_DEBRIEF_THINKING") ?? "2048");
   spec.thinkingBudget = Number.isFinite(thinking) ? thinking : 2048;
   spec.maxTokens = 16384;
-  spec.fallback = { ...spec, model: Deno.env.get("AMC_MARK_FALLBACK_MODEL") ?? "gemini-2.5-flash", fallback: undefined };
+  spec.fallback = { ...spec, model: Deno.env.get("AMC_MARK_FALLBACK_MODEL") ?? "gemini-3.8-flash", fallback: undefined };
 
   try {
     const r = await router.run("evaluation", {
