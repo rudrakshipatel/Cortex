@@ -9,6 +9,22 @@ import AVFoundation
 final class SpeechManager: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     static let shared = SpeechManager()
 
+    /// The narrator also reads Dr. Vix's hints, so it's a man's voice: the best
+    /// male English voice on this device (American first, then British/Australian).
+    /// Joke voices and Eloquence robots ("Eddy", "Grandpa"…) are left out.
+    private static let maleVoice: AVSpeechSynthesisVoice? = {
+        let langs = ["en-US", "en-GB", "en-AU"]
+        let men = AVSpeechSynthesisVoice.speechVoices().filter {
+            $0.gender == .male && langs.contains($0.language)
+                && !$0.voiceTraits.contains(.isNoveltyVoice)
+                && !$0.identifier.contains("eloquence") && !$0.identifier.contains("speech.synthesis")
+        }
+        return men.max { a, b in
+            a.quality.rawValue != b.quality.rawValue ? a.quality.rawValue < b.quality.rawValue
+                : (langs.firstIndex(of: a.language) ?? 9) > (langs.firstIndex(of: b.language) ?? 9)
+        }
+    }()
+
     private let synth = AVSpeechSynthesizer()
     @Published private(set) var speaking = false
 
@@ -32,7 +48,7 @@ final class SpeechManager: NSObject, ObservableObject, AVSpeechSynthesizerDelega
         try? AVAudioSession.sharedInstance().setActive(true)
 
         let utterance = AVSpeechUtterance(string: trimmed)
-        utterance.voice = AVSpeechSynthesisVoice(language: "en-US")
+        utterance.voice = Self.maleVoice ?? AVSpeechSynthesisVoice(language: "en-US")
         utterance.rate = AVSpeechUtteranceDefaultSpeechRate
         utterance.prefersAssistiveTechnologySettings = false
         speaking = true

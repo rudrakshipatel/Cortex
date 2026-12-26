@@ -59,8 +59,12 @@ export function proRequiredResponse(): Response {
     { status: 403, headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" } });
 }
 
-/** The examiner's voice: AMC_EXAMINER_VOICE if set, else the router's default
- *  (the same voice Dr. Vix uses as the mentor). */
-export function examinerVoice(env: (k: string) => string | undefined): string | undefined {
-  return env("AMC_EXAMINER_VOICE") || undefined;
+/** Dr. Vix is an older man, so he always speaks with a man's voice: ElevenLabs
+ *  "Bill" (older, wise). Not in the patients' pools, so he never sounds like one. */
+export const DR_VIX_VOICE = "pqHfZKP75CvOlQylNhV4";
+
+/** The examiner's (Dr. Vix's) voice: AMC_EXAMINER_VOICE if set, else his own.
+ *  Never the router's default, which is a woman's voice. */
+export function examinerVoice(env: (k: string) => string | undefined, provider = "elevenlabs"): string | undefined {
+  return env("AMC_EXAMINER_VOICE") || (provider === "elevenlabs" ? DR_VIX_VOICE : undefined);
 }

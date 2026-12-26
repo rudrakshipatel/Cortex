@@ -325,11 +325,17 @@ private struct ConstellationCanvas: View {
                 // Label, pushed outward from the centre.
                 let lr = hubR + s * 0.125
                 let a = -Double.pi / 2 + Double(d) * 2 * .pi / Double(n)
-                let lp = CGPoint(x: c.x + lr * cos(a), y: c.y + lr * sin(a) + (d == 0 ? -2 : 4))
-                ctx.draw(Text(dom.short.uppercased())
-                            .font(.system(size: 10, weight: .bold)).kerning(1.2)
-                            .foregroundColor(e > 0.02 ? dom.ink.opacity(0.55 + 0.45 * e) : CX.muted.opacity(0.75)),
-                         at: lp, anchor: .center)
+                var lp = CGPoint(x: c.x + lr * cos(a), y: c.y + lr * sin(a) + (d == 0 ? -2 : 4))
+                // At the sides there's no room beyond the hub: the name sits just
+                // above it (below, in the lower half), clear of its stars.
+                if abs(cos(a)) > 0.8 { lp = CGPoint(x: h.x, y: h.y + s * 0.125 * (sin(a) > 0.2 ? 1 : -1)) }
+                let label = ctx.resolve(Text(dom.short.uppercased())
+                    .font(.system(size: 10, weight: .bold)).kerning(1.2)
+                    .foregroundColor(e > 0.02 ? dom.ink.opacity(0.55 + 0.45 * e) : CX.muted.opacity(0.75)))
+                // A long name ("Counselling") is never cut off at the edge.
+                let half = label.measure(in: size).width / 2 + 2
+                lp.x = min(max(lp.x, half), max(half, size.width - half))
+                ctx.draw(label, at: lp, anchor: .center)
             }
 
             // 6. The reading lens — a reticle that travels the orbit between domains.

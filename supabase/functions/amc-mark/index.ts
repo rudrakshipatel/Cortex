@@ -40,6 +40,7 @@ import {
   applyHardRules, choosePass, needsThirdPass, normalisePass, passed, PASS_MARK, timeUsedPerTask, type MarkPass,
 } from "../_shared/amc/marking.ts";
 import { DOMAINS, type Station } from "../_shared/amc/types.ts";
+import { readableJson } from "../_shared/amc/readable.ts";
 import { analyseTiming, sanitiseTelemetry, type TimingAnalysis } from "../_shared/amc/timing.ts";
 import { DEBRIEF_SYSTEM, debriefUser, normaliseDebrief } from "../_shared/amc/debrief.ts";
 
@@ -116,16 +117,16 @@ Deno.serve(async (req) => {
 
   const user = markingUser(station, lines, timeUsed);
   const markOnce = async (): Promise<MarkPass> => {
-    const r = await router.run("evaluation", {
+    const raw = await readableJson(() => router.run("evaluation", {
       system: MARKING_SYSTEM, messages: [{ role: "user", content: user }], json: true, timeoutMs: 110_000, maxAttempts: 2,
-    });
-    const raw = (r.json ?? JSON.parse(r.text)) as Record<string, unknown>;
+    }), (n, length) => logEvent("warn", "amc_mark_unreadable", { attempt_id: attempt!.id, n, length }));
     return applyHardRules(normalisePass(raw, stationDomains), station.main_focus);
   };
 
   try {
     const settled = await Promise.allSettled([markOnce(), markOnce()]);
     const passes = settled.filter((s): s is PromiseFulfilledResult<MarkPass> => s.status === "fulfilled").map((s) => s.value);
+    for (const s of settled) if (s.status === "rejected") logEvent("warn", "amc_mark_round_lost", { attempt_id: attempt.id, msg: errText(s.reason) });
     if (!passes.length) throw (settled[0] as PromiseRejectedResult).reason;
     if (passes.length === 2 && needsThirdPass(passes[0], passes[1])) {
       try { passes.push(await markOnce()); } catch (e) { logEvent("warn", "amc_mark_third_failed", { attempt_id: attempt.id, msg: errText(e) }); }
@@ -219,12 +220,11 @@ async function debrief(
   spec.fallback = { ...spec, model: Deno.env.get("AMC_MARK_FALLBACK_MODEL") ?? "gemini-3.8-flash", fallback: undefined };
 
   try {
-    const r = await router.run("evaluation", {
+    const raw = await readableJson(() => router.run("evaluation", {
       system: DEBRIEF_SYSTEM,
       messages: [{ role: "user", content: debriefUser(station, lines, final, timing, guidelines) }],
       json: true, timeoutMs: 110_000, maxAttempts: 2,
-    });
-    const raw = (r.json ?? JSON.parse(r.text)) as Record<string, unknown>;
+    }), (n, length) => logEvent("warn", "amc_debrief_unreadable", { attempt_id: attempt.id, n, length }));
     const d = normaliseDebrief(raw, final, lines, guidelines);
     const stored = { status: "ready", ...d, generated_at: new Date().toISOString() };
     // Re-read so nothing else in the result is overwritten.

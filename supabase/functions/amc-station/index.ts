@@ -9,6 +9,8 @@
 //     patient_scripted  → only the patient's scripted reactions (or silence)
 //     examiner          → the examiner gives ONLY the finding asked about
 //     nobody            → recorded only (explain investigation, diagnosis, …)
+//   "Yeah", "okay" or half a sentence gets no reply: they keep listening
+//   (the reply is ""; see _shared/amc/listen.ts).
 //   Response: NDJSON, the same frames as simulator-voice:
 //     {type:"audio",seq,mime,b64} … {type:"credits",total} {type:"meta",reply,speaker} {type:"done"} | {type:"error",message}
 //
@@ -26,6 +28,7 @@ import { INPUT_LIMITS, jsonResponse, runRequestGuard, errorResponse } from "../_
 import { logEvent, errText } from "../_shared/log.ts";
 import { addLines, amcCreditGate, examinerVoice, loadLines, loadOwnAttempt, loadStation, proRequiredResponse } from "../_shared/amc/store.ts";
 import { examinerSystem, isListeningTask, patientSystem, scriptedPatientSystem } from "../_shared/amc/prompts.ts";
+import { insideDirection, isQuestion, isSilent, spokenOnly, staysQuiet } from "../_shared/amc/listen.ts";
 import type { AttemptLine } from "../_shared/amc/types.ts";
 
 const json = (b: unknown, s = 200) => jsonResponse(b, s);
@@ -81,7 +84,12 @@ Deno.serve(async (req) => {
   // Diagnosis told to the patient: the patient only listens — no reply, no AI.
   const listening = isListeningTask(task);
   const answers = listening ? "nobody" : task.who_answers;
-  const usesAi = answers !== "nobody";
+  const getsReply = answers !== "nobody";
+  const previous = await loadLines(service, attempt.id);
+  // Nothing to answer yet ("yeah", half a sentence): recorded, no reply, no AI.
+  const inTask = previous.filter((l) => l.task_index === taskIndex);
+  const lastAt = inTask.findLastIndex((l) => l.speaker !== "candidate");
+  const usesAi = getsReply && !staysQuiet(text, inTask[lastAt]?.text ?? "", inTask.slice(lastAt + 1).map((l) => l.text));
 
   const gate = await amcCreditGate(service, userId, station.id);
   if (gate.proRequired) return proRequiredResponse();
@@ -92,7 +100,6 @@ Deno.serve(async (req) => {
   if (blocked) return blocked;
 
   const logCtx = { endpoint: "amc-station", user_id: userId, attempt_id: attempt.id, task: taskIndex, request_id: requestId };
-  const previous = await loadLines(service, attempt.id);
   const candidateLine: AttemptLine = { task_index: taskIndex, speaker: "candidate", text, at_second: atSecond, typed: body.typed === true };
   await addLines(service, attempt.id, [candidateLine]);
 
@@ -104,7 +111,7 @@ Deno.serve(async (req) => {
   conv.maxTokens = 400;
   const tts = router.spec("tts");
   if (answers === "examiner") {
-    const v = examinerVoice(Deno.env.get);
+    const v = examinerVoice(Deno.env.get, tts.provider);
     if (v) { if (tts.provider === "deepgram") tts.model = v; else tts.voice = v; }
   } else if (answers !== "nobody") {
     const p = station.patient ?? {};
@@ -121,11 +128,13 @@ Deno.serve(async (req) => {
   });
   const messages = relevant.map((l) => ({
     role: (l.speaker === "candidate" ? "user" : "assistant") as "user" | "assistant",
-    content: l.text,
-  }));
-  const system = answers === "examiner" ? examinerSystem(station, task)
+    content: l.speaker === "candidate" ? l.text : spokenOnly(l.text),
+  })).filter((m) => m.content);
+  // A question is always answered; only other lines leave the choice to the AI.
+  const mayStayQuiet = !isQuestion(text);
+  const system = answers === "examiner" ? examinerSystem(station, task, mayStayQuiet)
     : answers === "patient_scripted" ? scriptedPatientSystem(station, task)
-    : patientSystem(station, task);
+    : patientSystem(station, task, mayStayQuiet);
   const speaker = answers === "examiner" ? "examiner" : "patient";
 
   const encoder = new TextEncoder();
@@ -135,7 +144,7 @@ Deno.serve(async (req) => {
       let seq = 0;
       let ttsChain: Promise<void> = Promise.resolve();
       const speak = (s: string) => {
-        const clean = s.trim();
+        const clean = isSilent(s) ? "" : spokenOnly(s);
         if (!clean) return;
         ttsChain = ttsChain.then(async () => {
           try { write({ type: "audio", seq: seq++, mime: "audio/mpeg", b64: bytesToBase64((await router.synthesize(clean)).audio) }); }
@@ -147,19 +156,18 @@ Deno.serve(async (req) => {
         if (usesAi) {
           if (answers === "patient_scripted") {
             const r = await router.run("patient_conversation", { system, messages, timeoutMs: 25_000 });
-            reply = r.text.trim();
-            if (/^\[?silent\]?\.?$/i.test(reply)) reply = "";
+            reply = isSilent(r.text) ? "" : spokenOnly(r.text);
             if (reply) speak(reply);
           } else {
             let buf = "";
             const r = await router.runStreaming("patient_conversation", { system, messages, timeoutMs: 25_000 }, (d) => {
               buf += d;
               let m: RegExpMatchArray | null;
-              while ((m = buf.match(/^([\s\S]*?[.!?…])(\s+|$)/)) && m[0].length < buf.length) {
+              while ((m = buf.match(/^([\s\S]*?[.!?…])(\s+|$)/)) && m[0].length < buf.length && !insideDirection(m[0])) {
                 speak(m[1]); buf = buf.slice(m[0].length);
               }
             });
-            reply = r.text.trim();
+            reply = isSilent(r.text) ? "" : spokenOnly(r.text);
             speak(buf);
           }
           await ttsChain;

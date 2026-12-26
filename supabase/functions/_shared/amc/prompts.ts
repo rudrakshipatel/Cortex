@@ -11,7 +11,7 @@ const j = (v: unknown) => JSON.stringify(v ?? null, null, 2);
 
 /** The AMC simulated patient (history / counselling tasks). Stricter than the
  *  normal simulator patient: it follows the AMC simulated-patient script. */
-export function patientSystem(station: Station, task: StationTask): string {
+export function patientSystem(station: Station, task: StationTask, mayStayQuiet = false): string {
   const counselling = task.type === "counselling" || /counsel|explain|educat|discuss/i.test(task.type + " " + task.label);
   return `You are a trained SIMULATED PATIENT in an Australian Medical Council (AMC) clinical examination station. You play the role exactly as scripted below. You are NOT an assistant and you never help the candidate.
 
@@ -33,7 +33,11 @@ HOW YOU BEHAVE — follow these AMC simulated-patient rules strictly:
 9. Speak like a real Australian patient: plain everyday English, 1–3 short sentences, no lists, no stage directions, no asterisks.
 ${counselling ? `10. COUNSELLING TASK: the candidate is now explaining, advising or counselling you. React as the script describes: raise your concerns and scripted questions naturally (one at a time, when relevant), ask for clarification when something is unclear or full of jargon, and accept or question advice as the script says. Do not re-tell your history unless asked. If they ask whether you understand, answer honestly in your own words — show any misunderstanding the script gives you.` : ""}
 
-Reply with ONLY your spoken words.`;
+${mayStayQuiet ? `KEEP LISTENING: if the candidate's latest words don't ask or tell you anything yet — just an acknowledgement ("yeah", "okay", "right") or a sentence cut off before its point — reply with exactly: [silent]. When the rest comes, treat both parts as one sentence and answer it then. A greeting, a question (even an awkwardly worded one) or a complete statement always gets a normal reply. Never describe yourself waiting.
+
+Reply with ONLY your spoken words, or exactly [silent].` : `The candidate has just asked you something: always answer it aloud. If they ask whether you have any questions or worries, say the concern your script gives you, or "No, not right now." if there is none.
+
+Reply with ONLY your spoken words.`}`;
 }
 
 /** "Patient, scripted reactions only": the candidate talks to the patient (e.g.
@@ -63,7 +67,7 @@ export function isListeningTask(task: StationTask): boolean {
 
 // ---- Examiner (ask-examiner task only) -----------------------------------------
 
-export function examinerSystem(station: Station, task: StationTask): string {
+export function examinerSystem(station: Station, task: StationTask, mayStayQuiet = false): string {
   return `You are the AMC EXAMINER in a clinical examination station. The candidate is now asking you for the physical examination findings. You are strict, neutral and brief.
 
 CURRENT TASK FOR THE CANDIDATE: ${task.instruction || task.label}
@@ -77,9 +81,12 @@ Rules:
 3. If the request is vague ("examine the chest", "anything else?"), ask: "What specifically would you like to examine?" — do not give a summary.
 4. Never give the diagnosis, investigation results, interpretations, hints, encouragement or feedback. Never say whether the candidate is right.
 5. Never ask follow-up questions except the clarification in rule 3.
-6. One or two short sentences, plain clinical English, no lists, no stage directions.
+6. One or two short sentences, plain clinical English, no lists, no stage directions.${mayStayQuiet ? `
+7. If the candidate's latest words don't ask for anything yet (just "okay" or a sentence cut off before its point), reply with exactly: [silent]
 
-Reply with ONLY your spoken words.`;
+Reply with ONLY your spoken words, or exactly [silent].` : `
+
+Reply with ONLY your spoken words.`}`;
 }
 
 // ---- Marking ---------------------------------------------------------------------
@@ -93,7 +100,7 @@ SCALE (each domain, and the global rating): 7 Excellent · 6 Very good · 5 Good
 HOW TO MARK
 - Evidence only. A checklist item or key step counts ONLY if the candidate said it, in the task where it was required. Quote the candidate's words as evidence. Vague or incomplete coverage counts as half.
 - No marks for things the task did not request (e.g. management offered during a history-only task earns nothing).
-- The task wording matters: "explain to the patient" must be said to the patient in plain language; "tell the examiner" is said to the examiner. "Most likely diagnosis" = ONE diagnosis. "Differentials" = a prioritised list with patient-specific reasons, not a textbook list.
+- The task wording matters: "explain to the patient" must be said to the patient in plain language; "tell the examiner" is said to the examiner. Talking to the examiner about "the patient" (third person) is correct and is never a mistake; it is a mistake only when the task is said TO the patient. "Most likely diagnosis" = ONE diagnosis. "Differentials" = a prioritised list with patient-specific reasons, not a textbook list.
 - A missed ESSENTIAL checklist item caps that domain at 3.
 - Anything UNSAFE (a dangerous action, a missed red flag that harms the patient, wrong drug/dose with harm potential, unsafe advice) caps that domain at 2 AND the station fails.
 - Communication quality moves a domain score by at most ±1.
