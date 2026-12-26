@@ -93,7 +93,7 @@ struct PrivacyPolicyView: View {
             InfoSection(heading: "Your choices and rights",
                 text: "You can change your username, turn off notifications or the microphone in your device settings, and sign out at any time. Depending on where you live, you may also have the right to see, correct, export or erase your data, to object to how we use it, or to complain to your data protection authority. Email \(supportEmail) and we'll help.")
             InfoSection(heading: "Children",
-                text: "Curion is for students and professionals training in medicine. It isn't directed at children under 16 and we don't knowingly collect their data. If you think a child has given us data, email us and we'll delete it.")
+                text: "Curion is for students and professionals training in medicine who are 18 or older. It isn't directed at anyone under 18 and we don't knowingly collect their data. If you think someone under 18 has given us data, email us and we'll delete it.")
             InfoSection(heading: "Medical disclaimer",
                 text: "Curion is for education only. Nothing in the app is medical advice and it must never be used to diagnose or treat a real patient.")
             InfoSection(heading: "Changes",
@@ -111,7 +111,7 @@ struct TermsOfUseView: View {
         InfoPage(title: "Terms of Use") {
             lastUpdatedLine("26 December 2026")
             InfoSection(heading: "Acceptance",
-                text: "By using Curion you agree to these terms. If you do not agree, please don't use the app.")
+                text: "By using Curion you agree to these terms. You must be 18 or older to use Curion. If you do not agree, please don't use the app.")
             InfoSection(heading: "The service",
                 text: "Curion is an educational clinical-reasoning app. Cases, diagnoses and treatments are simplified for training and are not a substitute for professional medical judgment, advice, diagnosis or treatment. Never use Curion to make decisions about a real patient.")
             InfoSection(heading: "AI content",
@@ -134,6 +134,8 @@ struct TermsOfUseView: View {
                 text: "Don't reverse-engineer, abuse, overload or attempt to disrupt the service, get around its limits, or use it for any unlawful purpose. We may limit or close accounts that do.")
             InfoSection(heading: "No warranty",
                 text: "Curion is provided “as is” without warranties of any kind, and features may change or be unavailable at times. As far as the law allows, we are not liable for any clinical decision made in reliance on the app; it is a learning tool, not a medical device. Nothing in these terms limits rights you have by law.")
+            InfoSection(heading: "Governing law",
+                text: "These terms are governed by the laws of India. You also keep any consumer rights you have under the law where you live.")
             InfoSection(heading: "Changes",
                 text: "We may update these terms as the app changes. Continued use after an update means you accept the revised terms.")
             InfoSection(heading: "Contact",
