@@ -58,6 +58,7 @@ struct AMCStationView: View {
         .onChange(of: scenePhase) { _, p in if p != .active { session.pause() } }
         .onChange(of: session.blindTask?.key) { _, k in if k != nil { typing = false } }
         .onChange(of: draft) { _, d in session.noteDraft(d) }   // when typing a line began (debrief timing)
+        .rateUsHold()   // the rate-us banner waits until the station is closed
         .onAppear { Feedback.voiceConversationActive = true }
         .onDisappear { Feedback.voiceConversationActive = false }
         .alert("Leave this station?", isPresented: $confirmLeave) {
@@ -161,7 +162,9 @@ struct AMCStationView: View {
                     timeline
                     HStack(alignment: .top, spacing: 10) {
                         Image(systemName: "mic.fill").foregroundStyle(Sim.accent)
-                        Text("Tip: speaking is recommended — it's how the real exam works. You can also type, but there's no extra time for typing.")
+                        Text(session.typingOnly
+                             ? "Tip: type your questions in this free station. Speaking to the patient is part of Curion Pro."
+                             : "Tip: speaking is recommended — it's how the real exam works. You can also type, but there's no extra time for typing.")
                             .font(CX.body(14)).foregroundStyle(CX.navySoft)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -399,12 +402,15 @@ struct AMCStationView: View {
     }
 
     private func hint(_ t: AMCTask) -> String {
+        let typing = session.typingOnly   // free station: no microphone
         if t.patientListensOnly { return "Explain to the patient — they'll listen, but won't reply." }
         switch t.whoAnswers {
-        case .patient, .patientScripted: return "Talk to the patient to begin — speak, or type below."
-        case .examiner: return "Ask the examiner for the findings you want — speak, or type below."
+        case .patient, .patientScripted: return typing ? "Type below to talk to the patient."
+                                                     : "Talk to the patient to begin — speak, or type below."
+        case .examiner: return typing ? "Ask the examiner for the findings you want — type below."
+                                      : "Ask the examiner for the findings you want — speak, or type below."
         case .nobody: return t.talksTo == .examiner ? "Tell the examiner — they listen, but won't reply."
-                                                    : "Speak — nobody will reply in this task."
+                                                    : "\(typing ? "Type" : "Speak") — nobody will reply in this task."
         }
     }
 

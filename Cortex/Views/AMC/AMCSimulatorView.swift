@@ -199,7 +199,7 @@ private struct AMCDisciplineList: View {
                                                               last: random?.id) {
                             random = open.first { $0.id == id }
                             openRandom = true
-                        } else {
+                        } else if !stations.isEmpty {   // an empty discipline has nothing to unlock
                             showPro = true
                         }
                     }

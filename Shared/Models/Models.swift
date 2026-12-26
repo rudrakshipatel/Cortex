@@ -702,6 +702,7 @@ final class AppState: ObservableObject {
         syncEngine = nil; syncUid = nil
         localProfileOwner = nil
         legacyProfileOwner = nil
+        defaults.removeObject(forKey: "cx.amcInProgress")   // a paused station belongs to this player
         resetProgress()
     }
 
@@ -717,6 +718,7 @@ final class AppState: ObservableObject {
         syncEngine = nil; syncUid = nil
         localProfileOwner = nil
         legacyProfileOwner = nil
+        defaults.removeObject(forKey: "cx.amcInProgress")   // a paused station belongs to this player
         resetProgress()
         defaults.set(false, forKey: "cx.hasBoundAccount")
     }
