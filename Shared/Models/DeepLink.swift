@@ -4,7 +4,7 @@ import Foundation
 ///
 /// A shared case link is a **Universal Link** on the marketing site:
 ///
-///     https://www.cortexcases.com/case/<server-case-id>
+///     https://www.curion.health/case/<server-case-id>
 ///
 /// If Cortex is installed, iOS hands the URL straight to the app and we open
 /// that case (see the `associated-domains` entitlement, plus the
@@ -16,7 +16,9 @@ enum CortexLink: Equatable {
     case caseInvite(source: String, id: String)
 
     /// Marketing site that serves the Universal Link and the store redirect.
-    static let webHost = "cortexcases.com"
+    static let webHost = "curion.health"
+    /// Every host whose case links open the app (older shares use cortexcases.com).
+    static let linkHosts = [webHost, "cortexcases.com"]
     /// Where the browser lands when Cortex isn't installed.
     static let appStoreURL = URL(string: "https://apps.apple.com/app/id6784620799")!
 
@@ -44,7 +46,7 @@ enum CortexLink: Equatable {
     static func parse(_ url: URL) -> CortexLink? {
         guard let comps = URLComponents(url: url, resolvingAgainstBaseURL: false),
               let host = comps.host?.lowercased(),
-              host == webHost || host.hasSuffix(".\(webHost)") else { return nil }
+              linkHosts.contains(where: { host == $0 || host.hasSuffix(".\($0)") }) else { return nil }
         let parts = comps.path.split(separator: "/").map(String.init)
         guard parts.count >= 2, parts[0].lowercased() == "case" else { return nil }
         let id = parts[1]

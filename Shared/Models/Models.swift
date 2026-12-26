@@ -1905,6 +1905,7 @@ final class CaseSession: ObservableObject {
         guard SupabaseService.shared.isSignedIn else { needsSignIn = true; return }
         needsSignIn = false
         gradeError = nil
+        revealed = false   // Try Again: revealing once more is what gives the XP
         let picks = gatherPicks()
         let (result, error) = await SupabaseService.shared.gradeCase(
             ref, testIdx: picks.testIdx, dxIdx: picks.dxIdx, txIdx: picks.txIdx,

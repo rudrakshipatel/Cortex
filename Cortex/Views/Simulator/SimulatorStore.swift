@@ -291,6 +291,8 @@ final class SimulatorStore: ObservableObject {
         } ?? c
         transcript = []; examResults = [:]; investigationResults = [:]
         resultNames = [:]; revealedFindings = []
+        // Pictures too: scan names repeat between cases.
+        investigationImages = [:]; imageLoading = []; imageFailed = []
         diagnosisChoice = nil; diagnosisCorrect = nil; treatmentChoice = nil
         referredSpecialties = []; transferDestination = nil
         score = nil; debriefText = nil; debrief = nil; xpAwarded = false; mentorChat = []
@@ -327,6 +329,8 @@ final class SimulatorStore: ObservableObject {
         score = nil; debriefText = nil; debrief = nil; xpAwarded = false; mentorChat = []
         examResults = [:]; investigationResults = [:]
         resultNames = [:]; revealedFindings = []
+        // Pictures too: scan names repeat between cases.
+        investigationImages = [:]; imageLoading = []; imageFailed = []
         resetRequestState()
         encounterStartedAt = Date()
         simEvent("simulation_resumed", ["phase": phase.rawValue])
@@ -798,6 +802,16 @@ final class SimulatorStore: ObservableObject {
             return resp
         }
         if let se = r.serverError { handleFinal(se, endpoint: "simulator-turn", action: action) }
+        // A tapped exam, test or order must never fail silently.
+        if notice == nil, r.serverError?.userMessage == nil, !encounterEnded {
+            switch action {
+            case "examine", "investigate", "investigate_many":
+                notice = "Couldn't get that result. Check your connection and try again."
+            case "treat", "command", "refer", "escalate":
+                notice = "That didn't go through. Check your connection and try again."
+            default: break
+            }
+        }
         loadError = r.error
         return nil
     }
@@ -884,7 +898,7 @@ final class SimulatorStore: ObservableObject {
         busy = true; defer { busy = false }
         var action: [String: Any] = ["type": "refer", "specialties": clean]
         if let note, !note.trimmingCharacters(in: .whitespaces).isEmpty { action["note"] = note }
-        _ = await turn(["action": action])
+        guard await turn(["action": action]) != nil else { return }
         // Mark them referred (order-preserving union) so the UI reflects what's sent.
         for sp in clean where !referredSpecialties.contains(where: { $0.caseInsensitiveCompare(sp) == .orderedSame }) {
             referredSpecialties.append(sp)
@@ -1020,12 +1034,14 @@ final class SimulatorStore: ObservableObject {
         guard investigationImages[name] == nil, !imageLoading.contains(name), !imageFailed.contains(name) else { return }
         imageLoading.insert(name)
         // Its own task: leaving the screen must not cancel a picture that is being made.
+        let forEncounter = encounterId
         let data = await Task { [sb, caseId = activeCase?.id, encounterId] in
             await sb.simInvestigationImage(name: name, result: row.value,
                                            prompt: row.motion.map { SimFilm.prompt(name: name, result: row.value, motion: $0) }
                                                ?? row.imagePrompt ?? SimPictureFinding.prompt(name: name, result: row.value),
                                            caseId: caseId, encounterId: encounterId)
         }.value
+        guard encounterId == forEncounter else { return }   // the player is in another case now
         if let data, !data.isEmpty {
             investigationImages[name] = data
         } else {

@@ -10,8 +10,8 @@ import CoreText
 enum CX {
 
     // MARK: Legal links (open the hosted pages)
-    static let termsURL   = URL(string: "https://www.cortexcases.com/terms")!
-    static let privacyURL = URL(string: "https://www.cortexcases.com/privacy")!
+    static let termsURL   = URL(string: "https://www.curion.health/terms")!
+    static let privacyURL = URL(string: "https://www.curion.health/privacy")!
     /// Player feedback survey (Google Form), opened from the Me tab.
     static let feedbackURL = URL(string: "https://docs.google.com/forms/d/e/1FAIpQLSc7iu98VDG4CHxWW9Q3AuNn8h2oYjuULdNTEkPoPl4nrqSfYg/viewform")!
     /// App Store "Write a Review" page for Curion (Me ▸ Rate Curion).
