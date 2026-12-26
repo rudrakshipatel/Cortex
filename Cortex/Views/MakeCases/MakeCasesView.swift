@@ -25,6 +25,8 @@ struct MakeCasesView: View {
     @State private var suggestion: String?
     @State private var notEnough: String?
     @State private var problem: String?
+    @State private var problemTitle = Self.startProblem
+    private static let startProblem = "Couldn't start your case"
     @State private var busyJob: String?
     @State private var openCase: SimCase?
     @State private var confirmDelete: UserCaseItem?
@@ -97,8 +99,8 @@ struct MakeCasesView: View {
             Button("Upload a PDF") { notEnough = nil; req.source = .pdf; showPicker = true }
             Button("OK", role: .cancel) { notEnough = nil }
         } message: { Text(notEnough ?? "") }
-        .alert("Couldn't start your case", isPresented: Binding(
-            get: { problem != nil }, set: { if !$0 { problem = nil } })) {
+        .alert(problemTitle, isPresented: Binding(
+            get: { problem != nil }, set: { if !$0 { problem = nil; problemTitle = Self.startProblem } })) {
             Button("OK", role: .cancel) { problem = nil }
         } message: { Text(problem ?? "") }
         .alert("Dr. Vix is still writing", isPresented: Binding(
@@ -112,7 +114,7 @@ struct MakeCasesView: View {
                 if let item = confirmDelete {
                     Task {
                         let ok = await myCases.delete(item)
-                        if !ok { problem = "That case couldn't be deleted. Please try again." }
+                        if !ok { problemTitle = "Couldn't delete the case"; problem = "Please check your connection and try again." }
                     }
                 }
                 confirmDelete = nil
@@ -354,6 +356,7 @@ struct MakeCasesView: View {
             switch r {
             case .started:
                 req.topic = ""; req.pdf = nil
+                await NotificationManager.shared.askIfNeeded()   // for "Your case is ready"
             case .suggestion(let s): suggestion = s
             case .notEnoughInfo(let m): notEnough = m
             case .proRequired: showPro = true
@@ -831,7 +834,8 @@ private struct MyCaseRow: View {
                         .frame(width: 38, height: 38).background(Circle().fill(t.text.opacity(0.16)))
                 }
                 .buttonStyle(PressStyle()).accessibilityLabel("Delete case")
-                Button(action: onReplay) {
+                // A case that can't be read has nothing to play.
+                if item.simCase != nil { Button(action: onReplay) {
                     HStack(spacing: 6) {
                         Image(systemName: "play.fill").font(.system(size: 12, weight: .bold))
                         Text(solved ? "Replay" : "Play").font(.system(size: 14.5, weight: .bold))
@@ -840,7 +844,7 @@ private struct MyCaseRow: View {
                     .padding(.horizontal, 16).frame(height: 38)
                     .background(Capsule().fill(t.disc))
                 }
-                .buttonStyle(PressStyle())
+                .buttonStyle(PressStyle()) }
             }
         }
         .padding(16)

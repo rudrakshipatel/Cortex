@@ -63,6 +63,14 @@ final class NotificationManager: NSObject, ObservableObject, UNUserNotificationC
         }
     }
 
+    /// Asks only when the player has never been asked. For a moment the app has
+    /// just promised a notification (an own case being written).
+    func askIfNeeded() async {
+        let center = UNUserNotificationCenter.current()
+        guard await center.notificationSettings().authorizationStatus == .notDetermined else { return }
+        _ = try? await center.requestAuthorization(options: [.alert, .sound, .badge])
+    }
+
     /// Bring the saved state in line with reality: picks up a reminder set in
     /// onboarding (before this state was saved), and shows the reminder as off
     /// if notifications were since turned off in iOS Settings.
