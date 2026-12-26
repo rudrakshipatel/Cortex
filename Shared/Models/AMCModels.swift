@@ -145,7 +145,11 @@ struct AMCTask: Identifiable, Equatable {
         return d
     }
 
-    var minutesText: String { seconds % 60 == 0 ? "\(seconds / 60) min" : String(format: "%.1f min", Double(seconds) / 60) }
+    var minutesText: String { "\(Self.minutes(seconds)) min" }
+    /// "4" or "1.5": minutes without the unit.
+    static func minutes(_ seconds: Int) -> String {
+        seconds % 60 == 0 ? "\(seconds / 60)" : String(format: "%.1f", Double(seconds) / 60)
+    }
 
     /// Built-in task-bar types (the admin can add more with "+").
     /// Diagnosis & differentials told to the patient: the patient only listens —
@@ -279,8 +283,10 @@ struct AMCStation: Identifiable {
         PatientAvatar.resolve(stored: cast, age: patientAge, sex: patientSex, text: stem + " " + title, seed: id)
     }
     var totalSeconds: Int { tasks.reduce(0) { $0 + $1.seconds } }
-    /// "2 + 8 MIN" — reading time + station time.
-    var timingLabel: String { "\(readingSeconds / 60) + \(max(1, totalSeconds / 60)) MIN" }
+    /// "2 + 6 + 2 MIN" — reading time, then each task's own time, in order.
+    var timingLabel: String {
+        ([readingSeconds] + tasks.map(\.seconds)).map(AMCTask.minutes).joined(separator: " + ") + " MIN"
+    }
 }
 
 // MARK: - Results

@@ -344,7 +344,7 @@ private struct AMCStationRow: View {
             SpecialtySticker(specialty: station.discipline.sticker(for: station.specialty), size: 54)
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 6) {
-                    Text("AMC STATION · \(station.timingLabel)").cxKicker(t.sub, size: 9).lineLimit(1)
+                    Text("AMC STATION · \(station.timingLabel)").cxKicker(t.sub, size: 9).lineLimit(1).minimumScaleFactor(0.7)
                     if let best = amc.bestRating(station.id) {
                         Text("\(best)/7").font(CX.label(10)).foregroundStyle(t.text)
                     }
